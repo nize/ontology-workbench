@@ -74,7 +74,7 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
         {/* Header */}
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
-            <h2 className="text-2xl font-bold break-words">
+            <h2 className="min-w-0 text-2xl font-bold break-words">
               {getLabel(entity, lang)}
             </h2>
             <div className="flex shrink-0 items-center gap-1 pt-1">
@@ -84,11 +84,6 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
               <CopyIriButton iri={entity.iri} label={t("copyIri")} />
             </div>
           </div>
-          {vocabulary === "owl" && (
-            <code className="block truncate text-xs text-muted-foreground" title={entity.iri}>
-              {entity.iri}
-            </code>
-          )}
         </div>
 
         <Separator />
@@ -408,7 +403,7 @@ function CopyIriButton({ iri, label }: { iri: string; label: string }) {
       size="icon"
       className="h-6 w-6 text-muted-foreground"
       onClick={copy}
-      title={`${label}: ${iri}`}
+      title={label}
       aria-label={label}
     >
       {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
