@@ -187,9 +187,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+function iriDisplayName(iri: string): string {
+  const name = iri.split(/[#/]/).pop()
+  return name ? name.replace(/([\p{L}\p{N}])\+(?=[\p{L}\p{N}])/gu, "$1 ") : iri
+}
+
 function EntityChip({ iri, onClick }: { iri: string; onClick: () => void }) {
-  // Simple heuristic to get a display name from IRI
-  const label = iri.split(/[#/]/).pop() || iri
+  const label = iriDisplayName(iri)
   
   return (
     <Badge 
@@ -209,7 +213,7 @@ function RestrictionItem({
   restriction: Restriction; 
   onNavigate: (iri: string) => void 
 }) {
-  const propertyLabel = restriction.property.split(/[#/]/).pop() || restriction.property
+  const propertyLabel = iriDisplayName(restriction.property)
 
   let content: React.ReactNode
 
@@ -271,7 +275,7 @@ function getLabel(entity: EntityDetails): string {
     return enLabel ? enLabel.value : entity.labels[0].value
   }
   // Fallback to IRI fragment
-  return entity.iri.split(/[#/]/).pop() || entity.iri
+  return iriDisplayName(entity.iri)
 }
 
 function EntitySkeleton() {
