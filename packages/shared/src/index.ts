@@ -140,3 +140,14 @@ export interface LanguagesResponse {
   /** Tags found in the content, most used first; always includes `default`. */
   languages: LanguageOption[];
 }
+
+export interface EntityAnnotation {
+  predicate: string;
+  label?: string;
+  values: {
+    type: 'iri' | 'literal';
+    value: string;
+    language?: string;
+    datatype?: string;
+  }[];
+}

@@ -1,8 +1,8 @@
-import { EntityType } from '@acme/shared';
+import { type EntityAnnotation, EntityType } from '@acme/shared';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 
 import { GraphStoreService } from '../sparql/graphStore.service.js';
-import { DEFAULT_LANGUAGE, pickByLanguage } from '@acme/shared';
+import { compareByLanguage, DEFAULT_LANGUAGE, pickByLanguage } from '@acme/shared';
 import type { SparqlBinding, SparqlParams, SparqlRow } from '../sparql/graphStore.js';
 
 export interface LiteralValue {
@@ -46,6 +46,7 @@ export interface EntityDetails {
   type: EntityType;
   labels: LiteralValue[];
   aliases: LiteralValue[];
+  annotations: EntityAnnotation[];
   comment: LiteralValue;
   superclasses: string[];
   restrictions: Restriction[];
@@ -65,13 +66,32 @@ const TYPE_QUERY = `
 `;
 
 const ANNOTATIONS_QUERY = `
-  SELECT ?predicate ?value
+  PREFIX owl: <http://www.w3.org/2002/07/owl#>
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+  SELECT DISTINCT ?predicate ?value ?propertyLabel
   WHERE {
     {{graphStart}}
       {{entity}} ?predicate ?value .
-      FILTER(isLiteral(?value))
+      FILTER (
+        EXISTS { ?predicate a owl:AnnotationProperty } ||
+        ?predicate IN (
+          rdfs:label, rdfs:comment, rdfs:seeAlso, rdfs:isDefinedBy,
+          owl:versionInfo, owl:priorVersion, owl:backwardCompatibleWith,
+          owl:incompatibleWith, owl:deprecated,
+          skos:prefLabel, skos:altLabel, skos:hiddenLabel, skos:definition,
+          skos:note, skos:scopeNote, skos:example, skos:editorialNote,
+          skos:changeNote, skos:historyNote,
+          <http://purl.org/dc/elements/1.1/source>, <http://purl.org/dc/terms/source>
+        )
+      )
+      OPTIONAL {
+        ?predicate (rdfs:label|skos:prefLabel) ?propertyLabel .
+        FILTER(isLiteral(?propertyLabel))
+      }
     {{graphEnd}}
   }
+  ORDER BY ?predicate LANG(?value) ?value
 `;
 
 const CLASS_SUPERCLASS_QUERY = `
@@ -315,7 +335,7 @@ export class EntitiesService {
           : Promise.resolve([])
       ]);
 
-    const { labels, aliases, comment } = this.normalizeAnnotations(annotations, lang);
+    const { labels, aliases, comment, groups } = this.normalizeAnnotations(annotations, lang);
     const superIris = this.normalizeIriSet(superclasses, 'superclass');
     const restrictionList = this.normalizeRestrictions(restrictions);
     const domainIris = this.normalizeIriSet(domain, 'domain');
@@ -329,6 +349,7 @@ export class EntitiesService {
       labels,
       aliases,
       comment,
+      annotations: groups,
       superclasses: superIris,
       restrictions: restrictionList,
       domain: domainIris,
@@ -356,7 +377,12 @@ export class EntitiesService {
     labels: LiteralValue[];
     aliases: LiteralValue[];
     comment: LiteralValue;
+    groups: EntityAnnotation[];
   } {
+    const bestLabels = new Map<string, LiteralValue>();
+    const compareLabels = compareByLanguage(lang);
+    const seenValues = new Set<string>();
+    const byPredicate = new Map<string, EntityAnnotation>();
     const labelPredicates = new Set([
       'http://www.w3.org/2000/01/rdf-schema#label',
       'http://www.w3.org/2004/02/skos/core#prefLabel'
@@ -379,7 +405,24 @@ export class EntitiesService {
     for (const row of rows) {
       const predicate = row.predicate?.value;
       const valueBinding = row.value;
-      if (!predicate || !valueBinding || valueBinding.type !== 'literal') {
+      if (!predicate || !valueBinding) continue;
+      let group = byPredicate.get(predicate);
+      if (!group) {
+        group = { predicate, values: [] };
+        byPredicate.set(predicate, group);
+      }
+      const title = row.propertyLabel;
+      const previous = bestLabels.get(predicate);
+      if (title?.type === 'literal' && (!previous || compareLabels(title, previous) < 0)) {
+        bestLabels.set(predicate, title);
+        group.label = title.value;
+      }
+      // Multiple labels on the property can repeat the same annotation in the result.
+      const key = JSON.stringify([predicate, valueBinding]);
+      if (seenValues.has(key)) continue;
+      seenValues.add(key);
+      group.values.push(valueBinding);
+      if (valueBinding.type !== 'literal') {
         continue;
       }
       const literal = toLiteral(valueBinding);
@@ -407,6 +450,7 @@ export class EntitiesService {
     const comment = this.pickBestComment(comments, lang);
 
     return {
+      groups: Array.from(byPredicate.values()),
       labels: sortLiterals(labels),
       aliases: sortLiterals(aliases),
       comment

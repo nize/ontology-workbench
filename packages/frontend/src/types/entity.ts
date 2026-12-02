@@ -1,3 +1,5 @@
+import type { EntityAnnotation } from '@acme/shared';
+
 export type EntityType = 'class' | 'property' | 'individual';
 
 export interface LiteralValue {
@@ -41,6 +43,7 @@ export interface EntityDetails {
   type: EntityType;
   labels: LiteralValue[];
   aliases: LiteralValue[];
+  annotations: EntityAnnotation[];
   comment: LiteralValue;
   superclasses: string[];
   restrictions: Restriction[];

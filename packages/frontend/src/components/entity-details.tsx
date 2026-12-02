@@ -68,6 +68,40 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
     )
   }
 
+  const entityTitle = getLabel(entity, lang)
+  const omitRepeatedLabel = plain && entity.labels.length === 1 && entity.labels[0].value === entityTitle
+  const definition = "http://www.w3.org/2004/02/skos/core#definition"
+  const annotationFields = [...(entity.annotations ?? [])]
+    .filter(({ predicate }) => !omitRepeatedLabel || (
+      predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
+      predicate !== "http://www.w3.org/2004/02/skos/core#prefLabel"
+    ))
+    .sort((a, b) => Number(b.predicate === definition) - Number(a.predicate === definition))
+    .map(({ predicate, label, values }) => {
+      const name = iriDisplayName(predicate)
+      const title = label || (plain ? plainAttributeName(name) : name)
+      const content = (
+        <ul className="space-y-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {values.map((term) => (
+            <li key={JSON.stringify(term)} className="whitespace-pre-wrap">
+              {term.language && <Badge variant="outline" className="mr-2">{term.language}</Badge>}
+              {term.type === "iri" && /^https?:\/\//i.test(term.value)
+                ? <a href={term.value} target="_blank" rel="noreferrer" className="underline">{term.value}</a>
+                : <span lang={term.language} title={term.datatype}>{term.value}</span>}
+            </li>
+          ))}
+        </ul>
+      )
+      return plain ? (
+        <Section key={predicate} title={<span title={predicate}>{title}</span>}>{content}</Section>
+      ) : (
+        <div key={predicate}>
+          <h4 className="text-sm font-medium [overflow-wrap:anywhere]" title={predicate}>{title}</h4>
+          {content}
+        </div>
+      )
+    })
+
   return (
     <ScrollArea className="h-full">
       <div className="space-y-6 p-4">
@@ -75,7 +109,7 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <h2 className="min-w-0 text-2xl font-bold break-words">
-              {getLabel(entity, lang)}
+              {entityTitle}
             </h2>
             <div className="flex shrink-0 items-center gap-1 pt-1">
               <Badge variant="outline" className="uppercase">
@@ -88,12 +122,9 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
 
         <Separator />
 
-        {/* Description */}
-        {entity.comment && (
-          <Section title="Description">
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {entity.comment.value}
-            </p>
+        {plain ? annotationFields : annotationFields.length > 0 && (
+          <Section title="Annotations">
+            <div className="space-y-3">{annotationFields}</div>
           </Section>
         )}
 
@@ -243,7 +274,7 @@ function ClassIndividuals({
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium uppercase tracking-wider text-muted-foreground">
@@ -252,6 +283,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       {children}
     </div>
   )
+}
+
+function plainAttributeName(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(" ")
+    .map(word => /^[A-Z][a-z]/.test(word) ? word.toLowerCase() : word)
+    .join(" ")
 }
 
 function iriDisplayName(iri: string): string {
