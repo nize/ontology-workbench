@@ -167,7 +167,7 @@ export function Shell({ children, nav, details }: ShellProps) {
             collapsible={true}
             onCollapse={() => setIsLeftCollapsed(true)}
             onExpand={() => setIsLeftCollapsed(false)}
-            className={cn("bg-muted/10", isLeftCollapsed && "min-w-[50px] transition-all duration-300 ease-in-out")}
+            className="bg-muted/10"
           >
             <div className="h-full overflow-hidden">
               {nav || <TypeNavigator workspace={workspace} />}
