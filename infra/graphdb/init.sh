@@ -1,12 +1,13 @@
 #!/bin/sh
-# Creates the "acme" GraphDB repository and loads the backend fixtures.
-# Idempotent: does nothing if the repository already exists, unless --reset is given.
+# Creates the ontology and diagram repositories and loads the ontology fixtures.
+# --reset recreates only the ontology repository.
 #
 # Usage: infra/graphdb/init.sh [--reset]
 #
 # Env:
 #   GRAPHDB_URL       GraphDB base URL (default http://localhost:7200)
-#   GRAPHDB_REPO      Repository id; must match acme-repo.ttl (default acme)
+#   GRAPHDB_REPO      Ontology repository id (default acme)
+#   GRAPHDB_DIAGRAMS_REPO   Diagram repository id (default <GRAPHDB_REPO>-diagrams)
 #   FIXTURES_DIR      Directory with the .ttl fixtures (default packages/backend/fixtures)
 #   GRAPHDB_FIXTURES  Space-separated fixture files to load
 set -eu
@@ -14,6 +15,7 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 GRAPHDB_URL=${GRAPHDB_URL:-http://localhost:7200}
 GRAPHDB_REPO=${GRAPHDB_REPO:-acme}
+GRAPHDB_DIAGRAMS_REPO=${GRAPHDB_DIAGRAMS_REPO:-${GRAPHDB_REPO}-diagrams}
 FIXTURES_DIR=${FIXTURES_DIR:-$SCRIPT_DIR/../../packages/backend/fixtures}
 GRAPHDB_FIXTURES=${GRAPHDB_FIXTURES:-schema.ttl sample-data.ttl acme-sample.ttl}
 REPO_CONFIG=$SCRIPT_DIR/acme-repo.ttl
@@ -22,6 +24,24 @@ RESET=false
 [ "${1:-}" = "--reset" ] && RESET=true
 
 log() { echo "[graphdb-init] $*"; }
+
+for repo in "$GRAPHDB_REPO" "$GRAPHDB_DIAGRAMS_REPO"; do
+  case "$repo" in ''|*[!a-zA-Z0-9._-]*) log "Invalid repository id" >&2; exit 1 ;; esac
+done
+if [ "$GRAPHDB_REPO" = "$GRAPHDB_DIAGRAMS_REPO" ]; then
+  log "Set a separate repository id for diagrams" >&2
+  exit 1
+fi
+
+exists() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$GRAPHDB_URL/rest/repositories/$1")" = "200" ]
+}
+
+create_repository() {
+  log "Creating repository '$1'"
+  sed "s/acme/$1/g" "$REPO_CONFIG" | curl -sf -X POST "$GRAPHDB_URL/rest/repositories" \
+    -F 'config=@-;filename=repository.ttl;type=text/turtle' >/dev/null
+}
 
 log "Waiting for GraphDB at $GRAPHDB_URL ..."
 i=0
@@ -41,8 +61,11 @@ if ! curl -sf "$GRAPHDB_URL/rest/graphdb-settings/license" | grep -q '"valid":tr
   exit 1
 fi
 
-status=$(curl -s -o /dev/null -w '%{http_code}' "$GRAPHDB_URL/rest/repositories/$GRAPHDB_REPO")
-if [ "$status" = "200" ]; then
+if ! exists "$GRAPHDB_DIAGRAMS_REPO"; then
+  create_repository "$GRAPHDB_DIAGRAMS_REPO"
+fi
+
+if exists "$GRAPHDB_REPO"; then
   if [ "$RESET" = false ]; then
     log "Repository '$GRAPHDB_REPO' already exists; skipping (use --reset to recreate)"
     exit 0
@@ -51,8 +74,7 @@ if [ "$status" = "200" ]; then
   curl -sf -X DELETE "$GRAPHDB_URL/rest/repositories/$GRAPHDB_REPO" >/dev/null
 fi
 
-log "Creating repository '$GRAPHDB_REPO'"
-curl -sf -X POST "$GRAPHDB_URL/rest/repositories" -F "config=@$REPO_CONFIG" >/dev/null
+create_repository "$GRAPHDB_REPO"
 
 for file in $GRAPHDB_FIXTURES; do
   log "Loading $file"

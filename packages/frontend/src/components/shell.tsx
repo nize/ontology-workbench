@@ -32,7 +32,7 @@ export function Shell({ children, nav, details }: ShellProps) {
   const searchParams = useSearchParams()
   const router = useRouter()
   const pathname = usePathname()
-  const entityIri = readCenter(searchParams)
+  const entityIri = searchParams.get("entity") ?? readCenter(searchParams)
   const workspace = readWorkspace(searchParams)
 
   const leftPanelRef = React.useRef<ImperativePanelHandle>(null)
@@ -131,7 +131,12 @@ export function Shell({ children, nav, details }: ShellProps) {
         <main className="flex-1 overflow-auto p-4">
           {children}
         </main>
-        {/* Mobile nav/details handling would go here, e.g. tabs or drawers */}
+        {entityIri && searchParams.get("details") === "on" && (
+          <aside aria-label="Entity details" className="absolute inset-y-0 right-0 z-30 flex w-[min(85vw,24rem)] flex-col border-l bg-background shadow-lg">
+            <Button className="m-2 self-end" variant="outline" size="sm" onClick={() => syncDetailsInUrl(true)}>Close details</Button>
+            <div className="min-h-0 flex-1"><EntityDetailsPanel iri={entityIri} workspace={workspace} /></div>
+          </aside>
+        )}
       </div>
     )
   }

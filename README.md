@@ -7,7 +7,7 @@ Three-pane web app for searching, browsing, and visualizing an OWL2 ontology sto
 - Type hierarchy navigator (left)
 - Diagram or search results in the center
 - Entity details (right)
-- Read-only APIs (NestJS) with workspace awareness
+- Workspace-aware ontology browsing and named diagrams saved in a separate graph repository
 
 ## Req discussions
 https://chatgpt.com/c/68f60331-dfa0-8332-8fc4-7d8645e90403 (not needed for development, and not accessible)
@@ -19,8 +19,9 @@ https://chatgpt.com/c/68f60331-dfa0-8332-8fc4-7d8645e90403 (not needed for devel
 2. To use GraphDB (11.5.2), place your license at `infra/graphdb/license/graphdb.license`
    (GraphDB 11 needs one even for the Free edition; the file is gitignored), and set
    `BACKEND_SPARQL_DRIVER=graphdb` and `GRAPHDB_ENDPOINT=http://graphdb:7200/repositories/acme` in `infra/.env`.
-3. Run `make up` from the project root. The `graphdb-init` service creates the `acme`
-   repository (no inference) and loads the fixtures on first start; `make graphdb-reset` recreates it.
+3. Run `make up` from the project root. The `graphdb-init` service creates `acme` for the
+   ontology and `acme-diagrams` for saved diagrams. On first start it loads the fixtures into
+   `acme`. Running `make graphdb-reset` recreates the ontology and preserves saved diagrams.
 4. Open http://localhost:3000
 
 ### Hybrid Development (Recommended for Frontend)

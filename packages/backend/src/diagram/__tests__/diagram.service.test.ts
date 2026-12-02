@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { DiagramModule } from '../diagram.module.js';
 import { DiagramService, DIAGRAM_MAX_EDGES } from '../diagram.service.js';
 import { EntitiesService } from '../../entities/entities.service.js';
+import { GraphStoreService } from '../../sparql/graphStore.service.js';
 import { GraphStoreModule } from '../../sparql/graphStore.module.js';
 import { OxigraphLocalRepository } from '../../sparql/oxigraphLocalRepository.js';
 
@@ -85,6 +86,59 @@ describe('DiagramService', () => {
 
     expect(new Set(diagram.edges.map((edge) => edge.id)).size).toBe(diagram.edges.length);
     expect(new Set(diagram.nodes.map((node) => node.id)).size).toBe(diagram.nodes.length);
+  });
+
+  it('includes parents and children and enriches boundary classes with effective fields', async () => {
+    const diagram = await service.getDiagram(LOAN_IRI, 1, WORKSPACE_IRI);
+    const byIri = new Map(diagram.nodes.map((n) => [n.iri, n]));
+    const child = byIri.get('http://acme.example/ontology#JointLoan')!;
+    const parent = byIri.get('http://acme.example/ontology#Account')!;
+    const loan = byIri.get(LOAN_IRI)!;
+    const subclass = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+    expect(diagram.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: child.id, target: loan.id, kind: 'subClassOf', property: subclass }),
+      expect.objectContaining({ source: loan.id, target: parent.id, kind: 'subClassOf', property: subclass }),
+      expect.objectContaining({ source: loan.id, property: 'http://acme.example/ontology#hasOwner',
+        kind: 'domainRange', inheritedFrom: parent.iri })
+    ]));
+    expect(child.attributes).toContainEqual(expect.objectContaining({
+      label: 'account number', value: 'string', kind: 'exact', cardinality: 1, inheritedFrom: parent.iri
+    }));
+    expect(diagram.nodes.some((n) => n.iri.startsWith('urn:blank:'))).toBe(false);
+  });
+
+  it('reads named individuals from an explicit OWL enumeration', async () => {
+    await testingModule.get(GraphStoreService).update(`
+      PREFIX : <http://acme.example/ontology#>
+      PREFIX owl: <http://www.w3.org/2002/07/owl#>
+      INSERT DATA { GRAPH {{workspace}} {
+        :Choice a owl:Class ; owl:equivalentClass [ owl:oneOf (:Yes :No) ] .
+      } }
+    `, {}, WORKSPACE_IRI);
+    const diagram = await service.getDiagram('http://acme.example/ontology#Choice', 1, WORKSPACE_IRI);
+    expect(diagram.nodes.find((n) => n.isCenter)?.enumeration).toBe(true);
+    expect(diagram.nodes.filter((n) => n.kind === 'individual').map((n) => n.label).sort()).toEqual(['No', 'Yes']);
+    expect(diagram.edges.map((e) => e.kind)).toEqual(['instanceOf', 'instanceOf']);
+    const yes = await service.getDiagram('http://acme.example/ontology#Yes', 1, WORKSPACE_IRI);
+    expect(yes.nodes.some((n) => n.iri === diagram.center && n.enumeration)).toBe(true);
+    expect(yes.edges).toContainEqual(expect.objectContaining({ kind: 'instanceOf' }));
+  });
+
+  it('distinguishes open classifiers from explicitly enumerated classes', async () => {
+    await testingModule.get(GraphStoreService).update(`
+      PREFIX : <http://acme.example/ontology#>
+      PREFIX owl: <http://www.w3.org/2002/07/owl#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      INSERT DATA { GRAPH {{workspace}} {
+        :Status a owl:Class ; rdfs:subClassOf :Category .
+        :Category rdfs:subClassOf <https://www.omg.org/spec/Commons/Classifiers/Classifier> .
+        :Active a :Status .
+      } }
+    `, {}, WORKSPACE_IRI);
+    const diagram = await service.getDiagram('http://acme.example/ontology#Status', 1, WORKSPACE_IRI);
+    const classifier = diagram.nodes.find((n) => n.isCenter);
+    expect(classifier?.classifier).toBe(true);
+    expect(classifier?.enumeration).toBeUndefined();
   });
 
   it('includes incoming restriction edges for the selected class', async () => {

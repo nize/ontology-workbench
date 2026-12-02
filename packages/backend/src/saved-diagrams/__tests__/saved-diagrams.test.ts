@@ -1,0 +1,75 @@
+import 'reflect-metadata';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SavedDiagram } from '@acme/shared';
+import { OxigraphLocalRepository } from '../../sparql/oxigraphLocalRepository.js';
+import { SavedDiagramsService } from '../saved-diagrams.service.js';
+import { createDiagramStore } from '../store.js';
+
+const name = 'Order / Åtgärd "A" & {{name}}';
+const state: SavedDiagram = {
+  version: 1,
+  graph: {
+    center: 'urn:Order', radius: 1, truncated: false,
+    nodes: [
+      { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', isCenter: true, kind: 'class' },
+      { id: 'b', iri: 'urn:Product', label: 'Product', isCenter: false, kind: 'class' }
+    ],
+    edges: [{ id: 'c', source: 'a', target: 'b', property: 'urn:hasPart', kind: 'min', cardinality: 1 }]
+  },
+  positions: { a: { x: 15, y: 20 } }, viewport: { x: -40, y: 1.5, zoom: 2 },
+  expandedIds: ['a'], hiddenIds: ['b'], unfoldedIds: ['a'],
+  options: { cardinalities: true, uml: true }, layoutPreferences: { 'urn:hasPart': 'down' }
+};
+
+describe('SavedDiagramsService', () => {
+  it('round-trips the editor and atomically replaces a name within its own workspace', async () => {
+    const repository = new OxigraphLocalRepository();
+    const diagrams = new SavedDiagramsService(repository);
+    await diagrams.save(state, name, 'urn:workspace:one');
+    await diagrams.save(state, name, 'urn:workspace:two');
+    const edited = { ...state, positions: { b: { x: -8.5, y: 17 } } };
+    await diagrams.save(edited, name, 'urn:workspace:one');
+    const reader = new SavedDiagramsService(repository);
+    expect(await reader.load(name, 'urn:workspace:one')).toEqual(edited);
+    expect(await reader.load(name, 'urn:workspace:two')).toEqual(state);
+    expect(await reader.list('urn:workspace:one')).toEqual([name]);
+    expect(await reader.list('urn:workspace:elsewhere')).toEqual([]);
+    await expect(reader.load(name, 'urn:workspace:elsewhere')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects invalid names and snapshots without replacing a previous save', async () => {
+    const diagrams = new SavedDiagramsService(new OxigraphLocalRepository());
+    await diagrams.save(state, name);
+    await expect(diagrams.save(state, '   ')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(diagrams.save({ ...state, version: 2 }, name)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes: [] } }, name))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(await diagrams.load(name)).toEqual(state);
+  });
+});
+
+describe('diagram repositories', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends direct SPARQL updates to the separate GraphDB repository', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    const diagrams = new SavedDiagramsService(createDiagramStore({
+      GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/ontology/',
+      DIAGRAMS_GRAPHDB_AUTH_BASIC: 'writer:test'
+    }));
+    await diagrams.save(state, name);
+    expect(fetch).toHaveBeenCalledWith(
+      'http://graphdb:7200/repositories/ontology-diagrams/statements',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/sparql-update',
+          Authorization: `Basic ${Buffer.from('writer:test').toString('base64')}`
+        }),
+        body: expect.stringContaining('WITH <urn:ontology-workbench:diagram-workspace:')
+      })
+    );
+  });
+});

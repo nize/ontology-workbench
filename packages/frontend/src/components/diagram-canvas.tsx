@@ -1,0 +1,251 @@
+"use client"
+
+import * as React from "react"
+import { Crosshair, EyeOff, Focus, GitBranch, Maximize, Minus, Plus, Workflow } from "lucide-react"
+import type { SavedDiagram } from "@acme/shared"
+
+import { Button } from "@/components/ui/button"
+import { layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point } from "@/lib/diagram-layout"
+import type { CanvasNode, CanvasEdge } from "@/lib/diagram-presentation"
+import { cn } from "@/lib/utils"
+
+type Camera = NonNullable<SavedDiagram["viewport"]>
+type Positions = Record<string, Point>
+export interface CanvasHandle {
+  geometry(): { positions: Positions; viewport: Camera } | null
+}
+
+interface Props {
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+  preferences: LayoutPreferences
+  saved?: SavedDiagram
+  selected?: string
+  busy: ReadonlySet<string>
+  expanded: ReadonlySet<string>
+  onSelect(iri: string): void
+  onFocus(iri: string): void
+  onExpand(node: CanvasNode): void
+  onFold(id: string): void
+  onHide(id: string): void
+}
+
+const initialCamera = { x: 0, y: 0, zoom: 1 }
+
+function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDivElement): Camera {
+  const placed = nodes.filter(n => positions[n.id])
+  if (!placed.length) return initialCamera
+  const left = Math.min(...placed.map(n => positions[n.id].x))
+  const top = Math.min(...placed.map(n => positions[n.id].y))
+  const right = Math.max(...placed.map(n => positions[n.id].x + n.width))
+  const bottom = Math.max(...placed.map(n => positions[n.id].y + n.height))
+  const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 64) / (right - left),
+    (container.clientHeight - 80) / (bottom - top)))
+  return { zoom, x: (container.clientWidth - (left + right) * zoom) / 2,
+    y: (container.clientHeight - (top + bottom) * zoom) / 2 }
+}
+
+function scaleAt(view: Camera, point: Point, factor: number): Camera {
+  const zoom = Math.min(3, Math.max(0.05, view.zoom * factor))
+  const ratio = zoom / view.zoom
+  return { zoom, x: point.x - (point.x - view.x) * ratio, y: point.y - (point.y - view.y) * ratio }
+}
+
+// Preserve existing positions on expansion. Translate the proposed ELK layout
+// to the existing neighborhood, then move new cards clear of occupied space.
+function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positions, edges: CanvasEdge[]): Positions {
+  const result = { ...current }
+  const adjacent = new Map<string, string[]>()
+  for (const e of edges) {
+    for (const [a, b] of [[e.source, e.target], [e.target, e.source]]) {
+      const list = adjacent.get(a) ?? []
+      list.push(b)
+      adjacent.set(a, list)
+    }
+  }
+  const occupied = nodes.filter(n => current[n.id]).map(n => ({ ...n, ...current[n.id] }))
+  for (const node of nodes) {
+    if (result[node.id]) continue
+    const anchor = adjacent.get(node.id)?.find(id => current[id] && planned[id])
+    const offset = anchor ? { x: current[anchor].x - planned[anchor].x, y: current[anchor].y - planned[anchor].y } : { x: 0, y: 0 }
+    const p = { x: planned[node.id].x + offset.x, y: planned[node.id].y + offset.y }
+    for (;;) {
+      const clash = occupied.find(box => p.x < box.x + box.width + 30 && p.x + node.width + 30 > box.x
+        && p.y < box.y + box.height + 30 && p.y + node.height + 30 > box.y)
+      if (!clash) break
+      p.y = clash.y + clash.height + 30
+    }
+    result[node.id] = p
+    occupied.push({ ...node, ...p })
+  }
+  return result
+}
+
+export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
+  { nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onHide }, ref
+) {
+  const surface = React.useRef<HTMLDivElement>(null)
+  const [positions, setPositions] = React.useState<Positions>(saved?.positions ?? {})
+  const latest = React.useRef(positions)
+  const [camera, setCamera] = React.useState<Camera>(saved?.viewport ?? initialCamera)
+  const [revision, rerun] = React.useReducer(n => n + 1, 0)
+  const [error, setError] = React.useState(false)
+  const last = React.useRef<{ preferences: string; revision: number; sizes: Map<string, string> } | null>(null)
+  const gesture = React.useRef<{ pointer: number; id?: string; start: Point; initial: Point; moved: boolean } | null>(null)
+  const suppressClick = React.useRef(false)
+  const marker = React.useId().replace(/:/g, "")
+  const moveNodes = React.useCallback((next: Positions) => { latest.current = next; setPositions(next) }, [])
+
+  React.useEffect(() => {
+    let active = true
+    const key = JSON.stringify(preferences)
+    const previous = last.current
+    const sizes = new Map(nodes.map(n => [n.id, `${n.width}x${n.height}`]))
+    const full = previous
+      ? revision !== previous.revision || key !== previous.preferences || nodes.some(n =>
+        previous.sizes.has(n.id) && previous.sizes.get(n.id) !== sizes.get(n.id))
+      : false
+    const commit = () => { last.current = { preferences: key, revision, sizes } }
+    setError(false)
+    if (!full && nodes.every(n => latest.current[n.id])) {
+      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current))
+      commit()
+      return
+    }
+    layoutDiagram(nodes, edges, preferences).then(planned => {
+      if (!active || !surface.current) return
+      const first = !previous && !Object.keys(latest.current).length
+      const placed = full || first ? { ...latest.current, ...planned } : placeAdditions(nodes, planned, latest.current, edges)
+      moveNodes(placed)
+      if (first || full) setCamera(fitCamera(nodes, placed, surface.current))
+      commit()
+    }).catch(cause => {
+      if (active) { console.error("Diagram layout failed", cause); setError(true) }
+    })
+    return () => { active = false }
+  }, [nodes, edges, preferences, revision, saved, moveNodes])
+
+  React.useImperativeHandle(ref, () => ({
+    geometry: () => nodes.every(n => positions[n.id]) ? { positions, viewport: camera } : null,
+  }), [nodes, positions, camera])
+
+  React.useEffect(() => {
+    const target = surface.current
+    if (!target) return
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const rect = target.getBoundingClientRect()
+      const point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+      setCamera(prev => scaleAt(prev, point, Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.003)))
+    }
+    target.addEventListener("wheel", wheel, { passive: false })
+    return () => target.removeEventListener("wheel", wheel)
+  }, [])
+
+  const boxes = React.useMemo(() => nodes.filter(n => positions[n.id]).map(n => ({ ...n, ...positions[n.id] })), [nodes, positions])
+  const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]), preferences),
+    [boxes, edges, positions, preferences])
+
+  function start(event: React.PointerEvent, id?: string) {
+    if (event.button !== 0 || !event.isPrimary) return
+    event.stopPropagation()
+    const target = event.target as Element
+    target.setPointerCapture(event.pointerId)
+    suppressClick.current = false
+    gesture.current = { pointer: event.pointerId, id, start: { x: event.clientX, y: event.clientY },
+      initial: id ? positions[id] : camera, moved: false }
+  }
+  function move(event: React.PointerEvent) {
+    const drag = gesture.current
+    if (!drag || drag.pointer !== event.pointerId) return
+    const dx = event.clientX - drag.start.x, dy = event.clientY - drag.start.y
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return
+    drag.moved = true
+    if (drag.id) moveNodes({ ...latest.current, [drag.id]: { x: drag.initial.x + dx / camera.zoom, y: drag.initial.y + dy / camera.zoom } })
+    else setCamera(view => ({ ...view, x: drag.initial.x + dx, y: drag.initial.y + dy }))
+  }
+  function end() {
+    suppressClick.current = gesture.current?.moved ?? false
+    gesture.current = null
+  }
+  function zoom(factor: number) {
+    if (surface.current) {
+      const p = { x: surface.current.clientWidth / 2, y: surface.current.clientHeight / 2 }
+      setCamera(prev => scaleAt(prev, p, factor))
+    }
+  }
+  return <div ref={surface} aria-label="Diagram canvas" className="diagram-surface relative min-h-0 flex-1 touch-none overflow-hidden"
+    onPointerDown={e => start(e)} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+    onClickCapture={e => { if (suppressClick.current) { e.stopPropagation(); suppressClick.current = false } }}>
+    <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.zoom})` }}>
+      <svg width="1" height="1" className="pointer-events-none absolute overflow-visible" aria-hidden="true">
+        <defs>
+          {["arrow", "generalization"].map(type => <marker key={type} id={marker + type} viewBox="0 0 10 10"
+            refX="9" refY="5" markerWidth={type === "generalization" ? 11 : 8} markerHeight={type === "generalization" ? 11 : 8}
+            orient="auto" markerUnits="userSpaceOnUse">
+            <path d="M1 1 L9 5 L1 9 Z" stroke="context-stroke" fill={type === "generalization" ? "hsl(var(--card))" : "context-stroke"} />
+          </marker>)}
+        </defs>
+        {edges.map(edge => {
+          const route = routes[edge.id]
+          if (!route) return null
+          return <g key={edge.id} className={cn("diagram-edge", edge.kind, edge.inheritedFrom && "inherited")}>
+            <path d={route.path} fill="none" stroke="currentColor" strokeWidth="1.5"
+              markerEnd={`url(#${marker}${edge.kind === "subClassOf" || edge.kind === "instanceOf" ? "generalization" : "arrow"})`} />
+          </g>
+        })}
+        {edges.map(edge => {
+          const p = routes[edge.id]?.label
+          return p && <text key={edge.id} x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central"
+            className={cn("diagram-edge-label", edge.inheritedFrom && "italic")}>{edge.label}
+            <title>{edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.label}</title>
+          </text>
+        })}
+      </svg>
+      {boxes.map(node => <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
+        node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
+        style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
+        <button type="button" className="flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
+          style={{ height: node.stereotype ? 55 : 38 }} title={node.iri} aria-label={`Select ${node.label}`}
+          aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
+          {node.stereotype && <span className="text-[11px] font-normal text-muted-foreground">{node.stereotype}</span>}
+          <span className="flex max-w-full items-center gap-1">
+            {node.isCenter && <Crosshair aria-label="Focus" className="h-3 w-3 shrink-0" />}
+            <span className="truncate">{node.label}</span>
+          </span>
+        </button>
+        {node.rows.map((row, i) => <button key={i} type="button" disabled={!row.iri && !row.provenance}
+          onClick={() => onSelect((row.iri ?? row.provenance)!)}
+          title={row.text + (row.provenance ? ` · Inherited from ${row.provenance}` : "")}
+          className={cn("block h-[21px] w-full truncate border-t px-2.5 text-left text-xs enabled:hover:bg-muted",
+            row.provenance && "italic text-muted-foreground")}>
+          {row.provenance && <span aria-label="Inherited">↳ </span>}{row.text}
+        </button>)}
+        {node.foldLabel && <button className="h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
+          onClick={() => onFold(node.id)}>{node.foldLabel}</button>}
+        <div className="diagram-node-actions absolute -top-7 right-0 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex">
+          <div className="flex rounded border bg-background shadow-sm">
+            <NodeAction label={busy.has(node.id) ? "Adding neighbors" : expanded.has(node.id) ? "Neighbors added" : "Add neighbors"}
+              disabled={busy.has(node.id) || expanded.has(node.id)} onClick={() => onExpand(node)}><GitBranch /></NodeAction>
+            <NodeAction label="Focus diagram here" disabled={node.isCenter} onClick={() => onFocus(node.iri)}><Focus /></NodeAction>
+            <NodeAction label="Hide node" disabled={node.isCenter} onClick={() => onHide(node.id)}><EyeOff /></NodeAction>
+          </div>
+        </div>
+      </div>)}
+    </div>
+    {nodes.length > 0 && !boxes.length && !error && <div role="status" className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Arranging diagram…</div>}
+    {!nodes.length && <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">No classes to display.</div>}
+    {error && <div role="alert" className="absolute left-3 top-3 rounded border bg-background p-2 text-sm">Diagram layout failed. <button className="underline" onClick={rerun}>Retry</button></div>}
+    <div className="absolute bottom-3 right-3 flex items-center rounded-md border bg-background/95 p-1 shadow-sm" onPointerDown={e => e.stopPropagation()}>
+      <NodeAction label="Arrange diagram" onClick={rerun}><Workflow /></NodeAction>
+      <NodeAction label="Fit diagram" onClick={() => surface.current && setCamera(fitCamera(nodes, positions, surface.current))}><Maximize /></NodeAction>
+      <NodeAction label="Zoom out" onClick={() => zoom(1 / 1.25)}><Minus /></NodeAction>
+      <NodeAction label="Zoom in" onClick={() => zoom(1.25)}><Plus /></NodeAction>
+    </div>
+  </div>
+})
+
+function NodeAction({ label, onClick, disabled, children }: { label: string; onClick(): void; disabled?: boolean; children: React.ReactNode }) {
+  return <Button type="button" variant="ghost" size="icon" className="h-6 w-7 rounded-sm [&_svg]:h-3.5 [&_svg]:w-3.5"
+    aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</Button>
+}

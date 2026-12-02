@@ -30,8 +30,15 @@ export interface Quad {
   graph?: Term;
 }
 
+export interface SelectOptions {
+  /** GraphDB can include materialized inference by default. */
+  inferred?: boolean;
+}
+
+export const EXPLICIT_STATEMENTS: SelectOptions = { inferred: false };
+
 export interface GraphStore {
-  select(query: string, params?: SparqlParams, workspace?: string): Promise<SparqlRow[]>;
+  select(query: string, params?: SparqlParams, workspace?: string, options?: SelectOptions): Promise<SparqlRow[]>;
   construct(query: string, params?: SparqlParams, workspace?: string): Promise<Quad[]>;
   update(query: string, params?: SparqlParams, workspace?: string): Promise<void>;
 }

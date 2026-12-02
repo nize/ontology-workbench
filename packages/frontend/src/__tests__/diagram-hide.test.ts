@@ -36,6 +36,24 @@ describe("applyHiddenNodes", () => {
     expect(result.derivedEdges).toEqual([])
   })
 
+  it("moves inherited relationships and fields when their declaring class is hidden or restored", () => {
+    const child = node("child", true), parent = node("parent"), target = node("target")
+    const field = { property: "p", label: "Property", kind: "some" as const, targetIri: target.iri }
+    const literal = { property: "title", label: "Title", kind: "domainRange" as const, value: "text" }
+    child.attributes = [{ ...field, inheritedFrom: parent.iri }, { ...literal, inheritedFrom: parent.iri }]
+    parent.attributes = [field, literal]
+    const inherited = { ...edge("child", "target", "p"), inheritedFrom: parent.iri }
+    const data = diagram([child, parent, target], [inherited, { ...edge("child", "parent", "super"), kind: "subClassOf" }])
+    const visibleParent = applyHiddenNodes(data, new Set())
+    expect(visibleParent.nodes.find(n => n.id === child.id)?.attributes).toEqual([])
+    expect(visibleParent.nodes.find(n => n.id === parent.id)?.attributes).toEqual([literal])
+    expect(visibleParent.edges.filter(e => e.property === "p")).toMatchObject([{ source: parent.id, target: target.id }])
+    const hiddenParent = applyHiddenNodes(data, new Set([parent.id]))
+    expect(hiddenParent.nodes.find(n => n.id === child.id)?.attributes).toMatchObject([{ property: "title", inheritedFrom: parent.iri }])
+    expect(hiddenParent.edges).toEqual([inherited])
+    expect(hiddenParent.derivedEdges).toEqual([])
+  })
+
   it("drops a leaf node and its edges without deriving anything", () => {
     const data = diagram([node("a", true), node("b")], [edge("a", "b", "p")])
     const result = applyHiddenNodes(data, new Set(["b"]))

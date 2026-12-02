@@ -1,9 +1,12 @@
 import 'reflect-metadata';
 
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 
+import { FusekiRepository } from '../fusekiRepository.js';
+import { GraphDBHttpRepository } from '../graphdbRepository.js';
+import { EXPLICIT_STATEMENTS } from '../graphStore.js';
 import { GraphStoreModule } from '../graphStore.module.js';
 import { GraphStoreService } from '../graphStore.service.js';
 import { OxigraphLocalRepository } from '../oxigraphLocalRepository.js';
@@ -110,5 +113,24 @@ describe('OxigraphLocalRepository', () => {
     expect(quads[0]!.subject.value).toBe('http://example.com/alice');
     expect(quads[0]!.object.value).toBe('http://example.com/bob');
     expect(quads[0]!.graph?.value).toBe(WORKSPACE_IRI);
+  });
+});
+
+describe('inference selection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('requests explicit triples only for opted-in GraphDB SELECTs', async () => {
+    const forms: URLSearchParams[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      forms.push(new URLSearchParams(String(init.body)));
+      return Response.json({ results: { bindings: [] } });
+    });
+    const graphdb = new GraphDBHttpRepository({ endpoint: 'http://test/repositories/test' });
+    const query = 'SELECT * WHERE { ?s ?p ?o }';
+    await graphdb.select(query);
+    await graphdb.select(query, {}, undefined, EXPLICIT_STATEMENTS);
+    await new FusekiRepository({ endpoint: 'http://test/sparql' }).select(query, {}, undefined, EXPLICIT_STATEMENTS);
+    expect(forms.map((form) => form.get('infer'))).toEqual([null, 'false', null]);
+    expect(forms.every((form) => form.get('query') === query)).toBe(true);
   });
 });

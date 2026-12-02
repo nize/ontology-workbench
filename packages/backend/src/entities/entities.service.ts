@@ -1,9 +1,10 @@
-import { type EntityAnnotation, EntityType } from '@acme/shared';
+import { type ClassProperty, type EntityAnnotation, EntityType } from '@acme/shared';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 
 import { GraphStoreService } from '../sparql/graphStore.service.js';
 import { compareByLanguage, DEFAULT_LANGUAGE, pickByLanguage } from '@acme/shared';
-import type { SparqlBinding, SparqlParams, SparqlRow } from '../sparql/graphStore.js';
+import { individualMembership } from '../sparql/individuals.js';
+import { EXPLICIT_STATEMENTS, type SparqlBinding, type SparqlParams, type SparqlRow } from '../sparql/graphStore.js';
 
 export interface LiteralValue {
   value: string;
@@ -41,6 +42,13 @@ export type Restriction =
       target?: RestrictionTarget;
     };
 
+export interface ClassMetadata {
+  restrictions: (Restriction & { inheritedFrom?: string })[];
+  properties: ClassProperty[];
+  enumeration: boolean;
+  classifier: boolean;
+}
+
 export interface EntityDetails {
   iri: string;
   type: EntityType;
@@ -50,6 +58,8 @@ export interface EntityDetails {
   comment: LiteralValue;
   superclasses: string[];
   restrictions: Restriction[];
+  inheritedRestrictions: (Restriction & { inheritedFrom: string })[];
+  properties: ClassProperty[];
   domain: string[];
   range: string[];
   subPropertyOf: string[];
@@ -60,7 +70,8 @@ const TYPE_QUERY = `
   SELECT DISTINCT ?type
   WHERE {
     {{graphStart}}
-      {{entity}} a ?type .
+      ${individualMembership('{{entity}}', '?type')}
+      FILTER(isIRI(?type))
     {{graphEnd}}
   }
 `;
@@ -69,10 +80,11 @@ const ANNOTATIONS_QUERY = `
   PREFIX owl: <http://www.w3.org/2002/07/owl#>
   PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
   PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-  SELECT DISTINCT ?predicate ?value ?propertyLabel
+  SELECT DISTINCT ?owner ?predicate ?value ?propertyLabel
   WHERE {
     {{graphStart}}
-      {{entity}} ?predicate ?value .
+      {{annotationOwners}}
+      ?owner ?predicate ?value .
       FILTER (
         EXISTS { ?predicate a owl:AnnotationProperty } ||
         ?predicate IN (
@@ -99,19 +111,58 @@ const CLASS_SUPERCLASS_QUERY = `
   WHERE {
     {{graphStart}}
       {{entity}} <http://www.w3.org/2000/01/rdf-schema#subClassOf> ?superclass .
+      FILTER(isIRI(?superclass) && ?superclass != {{entity}})
     {{graphEnd}}
   }
 `;
 
-const CLASS_RESTRICTIONS_QUERY = `
-  SELECT ?restriction ?predicate ?object
-  WHERE {
+const CLASS_ANCESTORS_QUERY = `
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  SELECT DISTINCT ?class ?owner WHERE {
     {{graphStart}}
-      {{entity}} <http://www.w3.org/2000/01/rdf-schema#subClassOf> ?restriction .
-      ?restriction a <http://www.w3.org/2002/07/owl#Restriction> .
-      ?restriction ?predicate ?object .
+      VALUES ?class { {{iris}} }
+      ?class rdfs:subClassOf* ?owner .
+      FILTER(isIRI(?owner))
     {{graphEnd}}
-    FILTER(?predicate != <http://www.w3.org/1999/02/22-rdf-syntax-ns#type>)
+  }
+  ORDER BY ?class ?owner
+`;
+
+const CLASS_RESTRICTIONS_QUERY = `
+  PREFIX owl: <http://www.w3.org/2002/07/owl#>
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  SELECT ?owner ?restriction ?predicate ?object WHERE {
+    {{graphStart}}
+      VALUES ?owner { {{iris}} }
+      ?owner rdfs:subClassOf ?restriction .
+      ?restriction a owl:Restriction ; ?predicate ?object .
+      FILTER(?predicate != <http://www.w3.org/1999/02/22-rdf-syntax-ns#type>)
+    {{graphEnd}}
+  }
+`;
+
+const CLASS_PROPERTIES_QUERY = `
+  PREFIX owl: <http://www.w3.org/2002/07/owl#>
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  SELECT DISTINCT ?owner ?property ?range ?datatype WHERE {
+    {{graphStart}}
+      VALUES ?owner { {{iris}} }
+      ?property rdfs:domain ?owner .
+      FILTER(isIRI(?property))
+      OPTIONAL { ?property rdfs:range ?range . FILTER(isIRI(?range)) }
+      BIND(EXISTS { ?property a owl:DatatypeProperty } || (BOUND(?range) && EXISTS { ?range a rdfs:Datatype }) AS ?datatype)
+    {{graphEnd}}
+  }
+  ORDER BY ?owner ?property ?range
+`;
+
+const ENUMERATIONS_QUERY = `
+  PREFIX owl: <http://www.w3.org/2002/07/owl#>
+  SELECT DISTINCT ?owner WHERE {
+    {{graphStart}}
+      VALUES ?owner { {{iris}} }
+      ?owner (owl:equivalentClass|^owl:equivalentClass)? / owl:oneOf ?list .
+    {{graphEnd}}
   }
 `;
 
@@ -141,16 +192,6 @@ const PROPERTY_SUPERPROPERTY_QUERY = `
     {{graphStart}}
       {{entity}} <http://www.w3.org/2000/01/rdf-schema#subPropertyOf> ?super .
       FILTER(isIRI(?super))
-    {{graphEnd}}
-  }
-`;
-
-const INDIVIDUAL_TYPES_QUERY = `
-  SELECT DISTINCT ?type
-  WHERE {
-    {{graphStart}}
-      {{entity}} a ?type .
-      FILTER(isIRI(?type))
     {{graphEnd}}
   }
 `;
@@ -254,15 +295,12 @@ export class EntitiesService {
       .replace('{{graphEnd}}', '');
   }
 
-  async getEntityDetails(iri: string, workspace?: string, lang = DEFAULT_LANGUAGE): Promise<EntityDetails> {
-    const params: SparqlParams = {
-      entity: { type: 'iri', value: iri }
-    };
-
+  async getEntityType(iri: string, workspace?: string): Promise<{ type: EntityType; types: string[] }> {
+    const params: SparqlParams = { entity: { type: 'iri', value: iri } };
     const typeRows = await this.graphStore.select(
       this.prepareQuery(TYPE_QUERY, workspace),
       params,
-      workspace
+      workspace, EXPLICIT_STATEMENTS
     );
     let entityType: EntityType;
     let typeIris = new Set<string>();
@@ -284,22 +322,27 @@ export class EntitiesService {
           }
           LIMIT 1
         `;
-        const checkRows = await this.graphStore.select(this.prepareQuery(checkQuery, workspace), params, workspace);
+        const checkRows = await this.graphStore.select(this.prepareQuery(checkQuery, workspace), params, workspace, EXPLICIT_STATEMENTS);
         if (checkRows.length === 0) {
           throw new NotFoundException(`Entity not found: ${iri}`);
         }
 
-        // Infer type: if it has subclasses, it's a class
+        // A named class need not carry an explicit rdf:type declaration.
         const subClassCheckQuery = `
-          SELECT ?s
-          WHERE {
+          PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+          PREFIX owl: <http://www.w3.org/2002/07/owl#>
+          SELECT ?s WHERE {
             {{graphStart}}
-              ?s <http://www.w3.org/2000/01/rdf-schema#subClassOf> {{entity}} .
+              { {{entity}} (rdfs:subClassOf|^rdfs:subClassOf|owl:oneOf|owl:equivalentClass|^owl:equivalentClass) ?s }
+              UNION { ?s a {{entity}} }
+              UNION { ?s rdfs:domain {{entity}} }
+              UNION { ?s a owl:ObjectProperty ; rdfs:range {{entity}} }
+              UNION { ?s owl:onClass {{entity}} }
             {{graphEnd}}
           }
           LIMIT 1
         `;
-        const subClassRows = await this.graphStore.select(this.prepareQuery(subClassCheckQuery, workspace), params, workspace);
+        const subClassRows = await this.graphStore.select(this.prepareQuery(subClassCheckQuery, workspace), params, workspace, EXPLICIT_STATEMENTS);
         
         if (subClassRows.length > 0) {
           entityType = 'class';
@@ -312,36 +355,42 @@ export class EntitiesService {
       entityType = this.resolveEntityType(typeIris);
     }
 
-    const [annotations, superclasses, restrictions, domain, range, superproperties, individualTypes] =
+    return { type: entityType, types: Array.from(typeIris).sort() };
+  }
+
+  async getEntityDetails(iri: string, workspace?: string, lang = DEFAULT_LANGUAGE): Promise<EntityDetails> {
+    const params: SparqlParams = { entity: { type: 'iri', value: iri } };
+    const { type: entityType, types } = await this.getEntityType(iri, workspace);
+    const annotationOwners = entityType === 'class'
+      ? '{{entity}} rdfs:subClassOf* ?owner . FILTER(isIRI(?owner))'
+      : 'BIND({{entity}} AS ?owner)';
+    const [annotations, superclasses, metadata, domain, range, superproperties] =
       await Promise.all([
-        this.graphStore.select(this.prepareQuery(ANNOTATIONS_QUERY, workspace), params, workspace),
+        this.graphStore.select(this.prepareQuery(ANNOTATIONS_QUERY.replace('{{annotationOwners}}', annotationOwners), workspace), params, workspace, EXPLICIT_STATEMENTS),
         entityType === 'class'
-          ? this.graphStore.select(this.prepareQuery(CLASS_SUPERCLASS_QUERY, workspace), params, workspace)
+          ? this.graphStore.select(this.prepareQuery(CLASS_SUPERCLASS_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS)
           : Promise.resolve([]),
         entityType === 'class'
-          ? this.graphStore.select(this.prepareQuery(CLASS_RESTRICTIONS_QUERY, workspace), params, workspace)
+          ? this.getClassMetadata([iri], workspace)
+          : Promise.resolve(new Map<string, ClassMetadata>()),
+        entityType === 'property'
+          ? this.graphStore.select(this.prepareQuery(PROPERTY_DOMAIN_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS)
           : Promise.resolve([]),
         entityType === 'property'
-          ? this.graphStore.select(this.prepareQuery(PROPERTY_DOMAIN_QUERY, workspace), params, workspace)
+          ? this.graphStore.select(this.prepareQuery(PROPERTY_RANGE_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS)
           : Promise.resolve([]),
         entityType === 'property'
-          ? this.graphStore.select(this.prepareQuery(PROPERTY_RANGE_QUERY, workspace), params, workspace)
-          : Promise.resolve([]),
-        entityType === 'property'
-          ? this.graphStore.select(this.prepareQuery(PROPERTY_SUPERPROPERTY_QUERY, workspace), params, workspace)
-          : Promise.resolve([]),
-        entityType === 'individual'
-          ? this.graphStore.select(this.prepareQuery(INDIVIDUAL_TYPES_QUERY, workspace), params, workspace)
+          ? this.graphStore.select(this.prepareQuery(PROPERTY_SUPERPROPERTY_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS)
           : Promise.resolve([])
       ]);
 
-    const { labels, aliases, comment, groups } = this.normalizeAnnotations(annotations, lang);
+    const { labels, aliases, comment, groups } = this.normalizeAnnotations(annotations, lang, iri);
     const superIris = this.normalizeIriSet(superclasses, 'superclass');
-    const restrictionList = this.normalizeRestrictions(restrictions);
+    const classMetadata = metadata.get(iri);
+    const restrictionList = classMetadata?.restrictions ?? [];
     const domainIris = this.normalizeIriSet(domain, 'domain');
     const rangeIris = this.normalizeIriSet(range, 'range');
     const superPropertyIris = this.normalizeIriSet(superproperties, 'super');
-    const individualTypeIris = this.normalizeIriSet(individualTypes, 'type');
 
     return {
       iri,
@@ -351,12 +400,85 @@ export class EntitiesService {
       comment,
       annotations: groups,
       superclasses: superIris,
-      restrictions: restrictionList,
+      restrictions: restrictionList.filter((item) => !item.inheritedFrom),
+      inheritedRestrictions: restrictionList.filter((item): item is Restriction & { inheritedFrom: string } => !!item.inheritedFrom),
+      properties: classMetadata?.properties ?? [],
       domain: domainIris,
       range: rangeIris,
       subPropertyOf: superPropertyIris,
-      types: entityType === 'individual' ? individualTypeIris : Array.from(typeIris).sort()
+      types
     };
+  }
+
+  async getClassMetadata(iris: string[], workspace?: string): Promise<Map<string, ClassMetadata>> {
+    const result = new Map<string, ClassMetadata>();
+    if (!iris.length) return result;
+    const selectIris = (query: string, values: string[]) => {
+      const params: SparqlParams = {};
+      const terms = values.map((value, index) => {
+        params[`iri${index}`] = { type: 'iri', value };
+        return `{{iri${index}}}`;
+      });
+      return this.graphStore.select(this.prepareQuery(query.replace('{{iris}}', terms.join(' ')), workspace), params, workspace, EXPLICIT_STATEMENTS);
+    };
+
+    // Resolve the small set of declaring classes first. Joining the unrestricted
+    // declaration query to a transitive path can scan the entire ontology.
+    const ancestry = await selectIris(CLASS_ANCESTORS_QUERY, iris);
+    const owners = new Map(iris.map((iri) => [iri, new Set([iri])]));
+    const allOwners = new Set(iris);
+    for (const { class: child, owner } of ancestry) {
+      owners.get(child.value)?.add(owner.value);
+      allOwners.add(owner.value);
+    }
+    const ownerIris = [...allOwners];
+    const [restrictions, properties, enumerations] = await Promise.all([
+      selectIris(CLASS_RESTRICTIONS_QUERY, ownerIris),
+      selectIris(CLASS_PROPERTIES_QUERY, ownerIris),
+      selectIris(ENUMERATIONS_QUERY, iris)
+    ]);
+    const enumerated = new Set(enumerations.map((row) => row.owner.value));
+    const declarations = new Map<string, SparqlRow[]>();
+    for (const row of [...restrictions, ...properties]) {
+      const list = declarations.get(row.owner.value) ?? [];
+      list.push(row);
+      declarations.set(row.owner.value, list);
+    }
+    const direct = new Map<string, Pick<ClassMetadata, 'restrictions' | 'properties'>>();
+    for (const [owner, items] of declarations) {
+      direct.set(owner, {
+        restrictions: this.normalizeRestrictions(items),
+        properties: items.filter((item) => item.property).map((item) => ({
+          property: item.property.value, range: item.range?.value, datatype: item.datatype?.value === 'true'
+        }))
+      });
+    }
+    for (const [iri, ancestors] of owners) {
+      const own = direct.get(iri);
+      const effective: ClassMetadata = {
+        restrictions: [...(own?.restrictions ?? [])], properties: [...(own?.properties ?? [])],
+        enumeration: enumerated.has(iri),
+        classifier: [...ancestors].some((ancestor) => /(?:^|[#/:])Classifier$/.test(ancestor))
+      };
+      const ownRestrictions = new Set(effective.restrictions.map((r) => JSON.stringify(r)));
+      const ownProperties = new Set(effective.properties.map((p) => JSON.stringify(p)));
+      for (const owner of ancestors) {
+        const parent = direct.get(owner);
+        if (owner === iri || !parent) continue;
+        for (const restriction of parent.restrictions) {
+          if (!ownRestrictions.has(JSON.stringify(restriction))) {
+            effective.restrictions.push({ ...restriction, inheritedFrom: owner });
+          }
+        }
+        for (const property of parent.properties) {
+          if (!ownProperties.has(JSON.stringify(property))) {
+            effective.properties.push({ ...property, inheritedFrom: owner });
+          }
+        }
+      }
+      result.set(iri, effective);
+    }
+    return result;
   }
 
   private resolveEntityType(typeIris: Set<string>): EntityType {
@@ -373,7 +495,7 @@ export class EntitiesService {
     return 'individual';
   }
 
-  private normalizeAnnotations(rows: SparqlRow[], lang: string): {
+  private normalizeAnnotations(rows: SparqlRow[], lang: string, iri: string): {
     labels: LiteralValue[];
     aliases: LiteralValue[];
     comment: LiteralValue;
@@ -398,6 +520,11 @@ export class EntitiesService {
 
     const labels: LiteralValue[] = [];
     const aliases: LiteralValue[] = [];
+    const parentNotes = new Set([
+      ...commentPredicates,
+      ...['note', 'scopeNote', 'example', 'editorialNote', 'historyNote', 'changeNote']
+        .map((term) => `http://www.w3.org/2004/02/skos/core#${term}`)
+    ]);
     const comments: LiteralValue[] = [];
     const seenLabels = new Set<string>();
     const seenAliases = new Set<string>();
@@ -406,6 +533,12 @@ export class EntitiesService {
       const predicate = row.predicate?.value;
       const valueBinding = row.value;
       if (!predicate || !valueBinding) continue;
+      const owner = row.owner?.value;
+      const inheritedFrom = owner && owner !== iri ? owner : undefined;
+      // Descriptions from parent classes give context. Identity, lifecycle and
+      // ontology bookkeeping belong only to the entity that declares them.
+      if (inheritedFrom && !parentNotes.has(predicate)
+        && (predicate.startsWith('http://www.w3.org/') || predicate.startsWith('http://purl.org/dc/'))) continue;
       let group = byPredicate.get(predicate);
       if (!group) {
         group = { predicate, values: [] };
@@ -418,11 +551,11 @@ export class EntitiesService {
         group.label = title.value;
       }
       // Multiple labels on the property can repeat the same annotation in the result.
-      const key = JSON.stringify([predicate, valueBinding]);
+      const key = JSON.stringify([predicate, valueBinding, inheritedFrom]);
       if (seenValues.has(key)) continue;
       seenValues.add(key);
-      group.values.push(valueBinding);
-      if (valueBinding.type !== 'literal') {
+      group.values.push(inheritedFrom ? { ...valueBinding, inheritedFrom } : valueBinding);
+      if (inheritedFrom || valueBinding.type !== 'literal') {
         continue;
       }
       const literal = toLiteral(valueBinding);

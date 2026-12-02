@@ -1,4 +1,4 @@
-import type { EntityAnnotation } from '@acme/shared';
+import type { ClassProperty, EntityAnnotation } from '@acme/shared';
 
 export type EntityType = 'class' | 'property' | 'individual';
 
@@ -47,6 +47,8 @@ export interface EntityDetails {
   comment: LiteralValue;
   superclasses: string[];
   restrictions: Restriction[];
+  inheritedRestrictions?: (Restriction & { inheritedFrom: string })[];
+  properties?: ClassProperty[];
   domain: string[];
   range: string[];
   subPropertyOf: string[];

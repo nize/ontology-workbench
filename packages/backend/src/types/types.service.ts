@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { IndividualSummary, IndividualsPage, TypeTreeNode } from '@acme/shared';
 
-import type { SparqlBinding } from '../sparql/graphStore.js';
+import { EXPLICIT_STATEMENTS, type SparqlBinding } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
-import { individualFilter } from '../sparql/individuals.js';
+import { individualFilter, individualMembership } from '../sparql/individuals.js';
 import { DEFAULT_LANGUAGE, pickByLanguage } from '@acme/shared';
 
 const CLASS_TYPES = [
@@ -45,7 +45,7 @@ const INDIVIDUAL_COUNTS_QUERY = `
   SELECT ?class (COUNT(DISTINCT ?ind) AS ?count)
   WHERE {
     {{graphStart}}
-      ?ind a ?class .
+      ${individualMembership('?ind', '?class')}
       FILTER(isIRI(?class))
       ${individualFilter('ind')}
     {{graphEnd}}
@@ -57,7 +57,7 @@ const CLASS_INDIVIDUALS_QUERY = `
   SELECT DISTINCT ?ind ?label
   WHERE {
     {{graphStart}}
-      ?ind a {{class}} .
+      ${individualMembership('?ind', '{{class}}')}
       ${individualFilter('ind')}
       OPTIONAL {
         ?ind <http://www.w3.org/2000/01/rdf-schema#label>|<http://www.w3.org/2004/02/skos/core#prefLabel> ?label .
@@ -111,7 +111,7 @@ export class TypesService {
   }
 
   /**
-   * Individuals whose direct rdf:type is `classIri`, sorted by label, one page at a time.
+   * Named individuals declared by rdf:type or owl:oneOf, sorted by label, one page at a time.
    */
   async getIndividuals(
     classIri: string,
@@ -165,7 +165,7 @@ export class TypesService {
     const rows = await this.graphStore.select(
       this.prepareQuery(CLASS_INDIVIDUALS_QUERY, workspace),
       { class: { type: 'iri', value: classIri } },
-      workspace
+      workspace, EXPLICIT_STATEMENTS
     );
 
     const labelsByIri = new Map<string, SparqlBinding[]>();
@@ -250,7 +250,7 @@ export class TypesService {
     const rows = await this.graphStore.select(
       this.prepareQuery(INDIVIDUAL_COUNTS_QUERY, workspace),
       {},
-      workspace
+      workspace, EXPLICIT_STATEMENTS
     );
     const counts = new Map<string, number>();
     for (const row of rows) {

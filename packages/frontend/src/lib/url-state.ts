@@ -3,7 +3,7 @@
 import { ReadonlyURLSearchParams } from "next/navigation"
 
 export function readCenter(searchParams: ReadonlyURLSearchParams): string | null {
-  return searchParams.get("center") ?? searchParams.get("entity")
+  return searchParams.get("center") ?? (searchParams.has("drawing") || searchParams.has("overview") ? null : searchParams.get("entity"))
 }
 
 export function readPane(searchParams: ReadonlyURLSearchParams): "diagram" | "search" {

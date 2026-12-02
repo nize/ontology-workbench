@@ -15,12 +15,14 @@ services:
       timeout: 3s
       retries: 30
 
-  # One-shot: creates the acme repository and loads the fixtures if it doesn't exist yet
+  # One-shot initialization of separate ontology and diagram repositories
   graphdb-init:
     image: curlimages/curl:8.11.1
     entrypoint: [ "sh", "/graphdb/init.sh" ]
     environment:
       GRAPHDB_URL: http://graphdb:7200
+      GRAPHDB_REPO: ${GRAPHDB_REPO:-acme}
+      GRAPHDB_DIAGRAMS_REPO: ${GRAPHDB_DIAGRAMS_REPO:-}
       FIXTURES_DIR: /fixtures
     volumes:
       - ./graphdb:/graphdb:ro

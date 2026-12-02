@@ -103,6 +103,35 @@ describe('EntitiesService', () => {
     expect(details.types).toContain('http://www.w3.org/2002/07/owl#Class');
   });
 
+  it('retains the declaring class for transitive metadata without inheriting identity', async () => {
+    const details = await service.getEntityDetails('http://acme.example/ontology#JointLoan', WORKSPACE_IRI);
+    expect(details.inheritedRestrictions).toContainEqual(expect.objectContaining({
+      property: ACCOUNT_NUMBER_IRI, kind: 'exact', cardinality: 1, inheritedFrom: ACCOUNT_IRI
+    }));
+    expect(details.properties).toContainEqual({
+      property: 'http://acme.example/ontology#interestRate', range: 'http://www.w3.org/2001/XMLSchema#decimal',
+      datatype: true, inheritedFrom: LOAN_IRI
+    });
+    expect(details.labels.map((label) => label.value)).toEqual(['Joint Loan']);
+    expect(details.comment.value).toBe('');
+    expect(details.annotations.find((group) => group.predicate.endsWith('#comment'))?.values)
+      .toContainEqual(expect.objectContaining({ value: 'Generic financial account.', inheritedFrom: ACCOUNT_IRI }));
+  });
+
+  it('visits a declaration once across diamonds and superclass cycles', async () => {
+    await testingModule.get(GraphStoreService).update(`
+      PREFIX : <http://acme.example/ontology#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      INSERT DATA { GRAPH {{workspace}} {
+        :JointLoan rdfs:subClassOf :SwedishAccount .
+        :SwedishAccount rdfs:subClassOf :JointLoan .
+      } }
+    `, {}, WORKSPACE_IRI);
+    const details = await service.getEntityDetails('http://acme.example/ontology#JointLoan', WORKSPACE_IRI);
+    expect(details.inheritedRestrictions.filter((item) => item.property === ACCOUNT_NUMBER_IRI)).toHaveLength(1);
+    expect(details.inheritedRestrictions.some((item) => item.inheritedFrom === details.iri)).toBe(false);
+  });
+
   it('returns property structural metadata', async () => {
     const details = await service.getEntityDetails(HAS_BORROWER_PROP_IRI, WORKSPACE_IRI);
 

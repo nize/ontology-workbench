@@ -12,7 +12,7 @@ TYPESENSE_PORT=8108
 TYPESENSE_API_KEY=xyz
 REDIS_HOST=redis
 REDIS_PORT=6379
-DEFAULT_WORKSPACE=main
+# DEFAULT_WORKSPACE=https://example.org/ontology
 
 ## Dev
 
@@ -28,6 +28,9 @@ Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `
 
 - `GET /languages?workspace=` — language tags used on `rdfs:label`, `skos:prefLabel`, `skos:altLabel`, `rdfs:comment` and `skos:definition`, most used first, as `{ default, languages: [{ tag, count }] }`. Always includes `en`.
 - `GET /entities/:iri?workspace=`
+- `GET /diagrams?workspace=` lists saved diagram names in the workspace.
+- `GET /diagrams/by-name?name=&workspace=` loads a versioned diagram snapshot and returns 404 for an unknown name.
+- `PUT /diagrams/by-name?name=&workspace=` accepts a `SavedDiagram` JSON snapshot and returns `{ name }`. Saving the same name replaces that workspace's snapshot atomically. Names are case-sensitive, trimmed and limited to 128 characters. The request size limit is 8 MiB.
 - `GET /types/tree?root=&depth=&workspace=` — returns a list of `TypeTreeNode` entries for the requested subtree. Multi-parent classes are duplicated under every parent (with a deterministic `primaryParent` marker), and each node exposes `hasChildren` plus `childCount` so callers can tell when the current depth omits descendants.
 - `GET /search?q=&type=&limit=&offset=&workspace=` — full-text search with prefix/fuzzy matching and simple highlights.
   Optional metadata filters (values within one filter are OR-ed, filters are AND-ed):
@@ -41,6 +44,22 @@ Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `
   - `facets=true` — also return `facets`: per-filter value counts, each counted with every other filter applied but not its own
 
   With filters or `facets=true`, an empty `q` browses all matching entities sorted by label; without them it returns no hits.
+
+### Diagram storage
+
+Named diagrams use a separate GraphDB repository. By default the backend appends
+`-diagrams` to `GRAPHDB_ENDPOINT`. For an existing installation, provision that
+repository and grant the backend account read/write access to it. Configure
+`DIAGRAMS_GRAPHDB_ENDPOINT` to select another repository URL or
+`DIAGRAMS_GRAPHDB_AUTH_BASIC` to supply a dedicated account. The ontology account
+only needs read access. Each workspace has its own named graph in the diagram
+repository.
+
+The Fuseki driver uses a separate dataset with the same suffix, configurable using
+`DIAGRAMS_FUSEKI_ENDPOINT` and `DIAGRAMS_FUSEKI_AUTH_BASIC`. The embedded Oxigraph
+driver saves diagrams in a separate in-memory store for the lifetime of the backend
+process. Setting `DIAGRAMS_GRAPHDB_ENDPOINT` also enables persistent GraphDB diagram
+storage when using an embedded ontology.
 
 ### Module responsibilities
 

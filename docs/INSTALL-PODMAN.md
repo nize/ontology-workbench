@@ -23,7 +23,8 @@ Browser ──> your reverse proxy ──> frontend :3000 ──> backend :4000 
 
 **GraphDB repository**
 
-- The app only reads, so a read-only GraphDB user is enough.
+- Grant read access to the ontology repository. Create a separate diagram repository
+  and grant the backend read/write access there to enable saving layouts by name.
 - Use a repository **without inference** (the `empty` ruleset). With inference,
   transitive `rdfs:subClassOf` results flatten the type tree.
 - The type tree shows resources typed `owl:Class` or `rdfs:Class`, arranged by
@@ -56,6 +57,8 @@ digests, SBOMs and scan reports are on the
 |---|---|---|
 | backend | `GRAPHDB_ENDPOINT` | **Required.** `http://<host>:7200/repositories/<repository-id>` |
 | backend | `GRAPHDB_AUTH_BASIC` | `user:password`, if GraphDB has security enabled. Store it as a secret. |
+| backend | `DIAGRAMS_GRAPHDB_ENDPOINT` | Writable diagram repository URL. Defaults to the ontology repository URL with `-diagrams` appended. |
+| backend | `DIAGRAMS_GRAPHDB_AUTH_BASIC` | Optional separate writer credentials. Defaults to `GRAPHDB_AUTH_BASIC`. |
 | backend | `REQUEST_TIMEOUT_MS` | Optional timeout for GraphDB requests |
 | backend | `NODE_EXTRA_CA_CERTS` | Path to a mounted CA file, if GraphDB's HTTPS certificate uses a private CA |
 | frontend | `BACKEND_URL` | `http://ontology-backend:4000` |

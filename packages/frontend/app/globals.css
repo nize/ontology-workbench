@@ -74,3 +74,36 @@
     @apply bg-background text-foreground;
   }
 }
+
+.diagram-surface {
+  background-color: hsl(var(--muted) / .32);
+  background-image: radial-gradient(hsl(var(--muted-foreground) / .23) .8px, transparent .8px);
+  background-size: 16px 16px;
+}
+.diagram-edge { color: hsl(var(--muted-foreground) / .8); }
+.diagram-edge.instanceOf, .diagram-edge.assertion { color: #9474bc; }
+.diagram-edge.subClassOf { color: #5b8399; }
+.diagram-edge.instanceOf path, .diagram-edge.inherited path { stroke-dasharray: 6 4; }
+.diagram-edge.derived path { stroke-dasharray: 2 4; color: #ae7817; }
+.diagram-edge-label {
+  font-size: 11px;
+  fill: hsl(var(--muted-foreground));
+  stroke: hsl(var(--background));
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.diagram-individual { border-color: #aa85cf; font-style: italic; }
+.diagram-focus { border-color: #4787a3; }
+.diagram-selected { outline: 2px solid #3482ac; outline-offset: 2px; }
+.diagram-card:hover, .diagram-card:focus-within { z-index: 1; }
+.diagram-menu-trigger {
+  @apply inline-flex cursor-pointer list-none items-center gap-1 rounded px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline;
+}
+.diagram-menu-trigger svg { @apply h-3.5 w-3.5; }
+.diagram-menu-trigger::-webkit-details-marker { display: none; }
+.diagram-menu {
+  @apply absolute right-0 z-30 mt-1 max-h-[60vh] w-56 space-y-3 overflow-auto rounded-md border bg-popover p-3 text-popover-foreground shadow-md;
+}
+details[open] > .diagram-menu-trigger { @apply bg-muted; }
+@media (hover: none) { .diagram-card:focus-within .diagram-node-actions { display: flex; } }

@@ -137,6 +137,22 @@ describe('TypesService', () => {
     });
   });
 
+  it('counts and pages OWL enumeration members, including values without an explicit rdf:type', async () => {
+    module = await createTestingModule(`
+      @prefix : <http://acme.example/ontology#> .
+      @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      :State a owl:Class ; owl:equivalentClass [ owl:oneOf (:Active :Paused) ] .
+      :Active a :State .
+    `);
+    service = module.get(TypesService);
+    const iri = 'http://acme.example/ontology#State';
+    const page = await service.getIndividuals(iri, 1, 1, WORKSPACE_IRI);
+    expect(page.total).toBe(2);
+    expect(page.items.map((item) => item.label)).toEqual(['Paused']);
+    const roots = await service.getTypeTree(undefined, 1, WORKSPACE_IRI);
+    expect(roots.find((n) => n.iri === iri)?.individualCount).toBe(2);
+  });
+
   describe('individual paging', () => {
     const WIDGET_IRI = 'http://acme.example/ontology#Widget';
 

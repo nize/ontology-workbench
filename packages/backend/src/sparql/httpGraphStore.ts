@@ -1,4 +1,4 @@
-import { bindParams, GraphStore, Quad, SparqlParams, SparqlRow, mapSparqlJsonBinding } from './graphStore.js';
+import { bindParams, GraphStore, Quad, type SelectOptions, SparqlParams, SparqlRow, mapSparqlJsonBinding } from './graphStore.js';
 import { GraphStoreError, GraphStoreHttpError, GraphStoreTimeoutError } from './errors.js';
 
 export interface HttpGraphStoreOptions {
@@ -29,8 +29,8 @@ export abstract class HttpGraphStore implements GraphStore {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT;
   }
 
-  async select(query: string, params: SparqlParams = {}, workspace?: string): Promise<SparqlRow[]> {
-    const response = await this.executeQuery('select', this.queryUrl, query, params, workspace, 'application/sparql-results+json');
+  async select(query: string, params: SparqlParams = {}, workspace?: string, options?: SelectOptions): Promise<SparqlRow[]> {
+    const response = await this.executeQuery('select', this.queryUrl, query, params, workspace, 'application/sparql-results+json', options);
     const json = await response.json();
     if (!json?.results?.bindings) {
       throw new GraphStoreError('Malformed SPARQL JSON response');
@@ -60,20 +60,25 @@ export abstract class HttpGraphStore implements GraphStore {
     query: string,
     params: SparqlParams,
     workspace: string | undefined,
-    accept: string
+    accept: string,
+    options?: SelectOptions
   ): Promise<Response> {
     const boundQuery = bindParams(query, params, workspace);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     const startedAt = Date.now();
+    const form = new URLSearchParams({ query: boundQuery });
+    if (this.driver === 'graphdb' && options?.inferred !== undefined) {
+      form.set('infer', String(options.inferred));
+    }
     const requestInit: RequestInit = {
       method: 'POST',
       headers: {
-        Accept: accept,
-        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: operation === 'update' ? '*/*' : accept,
+        'Content-Type': operation === 'update' ? 'application/sparql-update' : 'application/x-www-form-urlencoded',
         ...this.headers
       },
-      body: new URLSearchParams({ query: boundQuery }).toString(),
+      body: operation === 'update' ? boundQuery : form.toString(),
       signal: controller.signal
     };
 

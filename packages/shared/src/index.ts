@@ -3,7 +3,7 @@ export interface TypeTreeNode {
   label: string;
   hasChildren: boolean;
   childCount: number;
-  /** Number of individuals whose direct rdf:type is this class. */
+  /** Number of named individuals declared by rdf:type or owl:oneOf for this class. */
   individualCount?: number;
   primaryParent?: string | null;
   /** Set on filtered trees: true when the label matched, false for ancestors kept for context. */
@@ -94,9 +94,28 @@ export interface IndividualsPage {
 export type DiagramRestrictionKind = 'some' | 'all' | 'hasValue' | 'min' | 'max' | 'exact';
 
 /** `instanceOf` links an individual to its class; `assertion` links two individuals. */
-export type DiagramEdgeKind = DiagramRestrictionKind | 'instanceOf' | 'assertion';
+export type DiagramEdgeKind = DiagramRestrictionKind | 'instanceOf' | 'assertion' | 'subClassOf' | 'domainRange';
 
 export type DiagramNodeKind = 'class' | 'individual';
+
+export interface DiagramAttribute {
+  property: string;
+  label: string;
+  value?: string;
+  /** Named target, if the attribute can also be represented by an edge. */
+  targetIri?: string;
+  kind: DiagramRestrictionKind | 'domainRange';
+  cardinality?: number;
+  /** IRI of the class that declares this inherited member. */
+  inheritedFrom?: string;
+}
+
+export interface ClassProperty {
+  property: string;
+  range?: string;
+  datatype: boolean;
+  inheritedFrom?: string;
+}
 
 export interface DiagramNode {
   id: string;
@@ -104,6 +123,10 @@ export interface DiagramNode {
   label: string;
   isCenter: boolean;
   kind: DiagramNodeKind;
+  attributes?: DiagramAttribute[];
+  enumeration?: boolean;
+  /** Open classifier hierarchy whose known individuals can be displayed as values. */
+  classifier?: boolean;
 }
 
 export interface DiagramEdge {
@@ -113,6 +136,7 @@ export interface DiagramEdge {
   property: string;
   label?: string;
   kind: DiagramEdgeKind;
+  inheritedFrom?: string;
   cardinality?: number;
 }
 
@@ -125,6 +149,7 @@ export interface DiagramResponse {
 }
 
 export * from './language.js';
+export type { SavedDiagram } from './saved-diagram.js';
 
 /** A language tag that occurs on labels or definitions in a workspace. */
 export interface LanguageOption {
@@ -149,5 +174,6 @@ export interface EntityAnnotation {
     value: string;
     language?: string;
     datatype?: string;
+    inheritedFrom?: string;
   }[];
 }

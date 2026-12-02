@@ -20,7 +20,19 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export async function apiGetJson<T>(path: string, options: ApiFetchOptions): Promise<T> {
+export function apiGetJson<T>(path: string, options: ApiFetchOptions): Promise<T> {
+  return apiJson<T>(path, options)
+}
+
+export function apiPutJson<T>(path: string, body: unknown, options: ApiFetchOptions): Promise<T> {
+  return apiJson<T>(path, { retries: 0, ...options }, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  })
+}
+
+async function apiJson<T>(path: string, options: ApiFetchOptions, init?: RequestInit): Promise<T> {
   const retries = options.retries ?? 1
   const retryDelayMs = options.retryDelayMs ?? 250
   let lastError: unknown
@@ -28,7 +40,7 @@ export async function apiGetJson<T>(path: string, options: ApiFetchOptions): Pro
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     const startedAt = Date.now()
     try {
-      const response = await fetch(`${API_BASE}${path}`)
+      const response = await fetch(`${API_BASE}${path}`, init)
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`)
       }
@@ -44,7 +56,7 @@ export async function apiGetJson<T>(path: string, options: ApiFetchOptions): Pro
         if (!options.silentErrorToast) {
           emitToast({
             title: "Request failed",
-            message: `${options.telemetryKey} could not be loaded.`
+            message: `${options.telemetryKey} could not be ${init?.method === "PUT" ? "saved" : "loaded"}.`
           })
         }
         break

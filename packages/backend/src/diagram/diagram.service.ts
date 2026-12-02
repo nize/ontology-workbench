@@ -1,8 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { diagramId } from './diagram-id.js';
 
 import {
   DEFAULT_LANGUAGE,
+  DiagramAttribute,
   DiagramEdge,
   DiagramEdgeKind,
   DiagramNode,
@@ -11,9 +12,10 @@ import {
   pickByLanguage
 } from '@acme/shared';
 
-import { EntitiesService, Restriction } from '../entities/entities.service.js';
+import { type ClassMetadata, EntitiesService, type Restriction } from '../entities/entities.service.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
-import { individualFilter, NON_CLASS_TYPES } from '../sparql/individuals.js';
+import { EXPLICIT_STATEMENTS } from '../sparql/graphStore.js';
+import { individualFilter, individualMembership, NON_CLASS_TYPES } from '../sparql/individuals.js';
 
 export const DIAGRAM_MAX_EDGES = 'DIAGRAM_MAX_EDGES';
 const DEFAULT_MAX_EDGES = 50;
@@ -21,7 +23,8 @@ export const DIAGRAM_MAX_INDIVIDUALS_PER_CLASS = 'DIAGRAM_MAX_INDIVIDUALS_PER_CL
 const DEFAULT_MAX_INDIVIDUALS_PER_CLASS = 10;
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-const INSTANCE_OF_LABEL = 'instance of';
+const SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+const FIXED_LABELS = new Map([[RDF_TYPE, 'instance of'], [SUBCLASS_OF, 'subclass of']]);
 
 // Predicates linking two resources that are bookkeeping rather than relations.
 const ASSERTION_EXCLUDED_PREDICATES = [
@@ -36,7 +39,7 @@ const CLASS_INSTANCES_QUERY = `
   SELECT DISTINCT ?ind
   WHERE {
     {{graphStart}}
-      ?ind a {{entity}} .
+      ${individualMembership('?ind', '{{entity}}')}
       ${individualFilter('ind')}
     {{graphEnd}}
   }
@@ -66,11 +69,35 @@ const INCOMING_ASSERTIONS_QUERY = `
   }
 `;
 
-const LABEL_QUERY = `
-  SELECT ?label
-  WHERE {
+const CLASS_NEIGHBORS_QUERY = `
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  SELECT DISTINCT ?source ?target ?property WHERE {
     {{graphStart}}
-      {{entity}} {{predicate}} ?label .
+      {
+        {{entity}} rdfs:subClassOf ?target .
+        BIND({{entity}} AS ?source)
+      } UNION {
+        ?source rdfs:subClassOf {{entity}} .
+        BIND({{entity}} AS ?target)
+      } UNION {
+        ?property rdfs:range {{entity}} ; rdfs:domain ?source .
+        BIND({{entity}} AS ?target)
+      }
+      FILTER(isIRI(?source) && isIRI(?target))
+      FILTER(BOUND(?property) || ?source != ?target)
+    {{graphEnd}}
+  }
+  ORDER BY ?source ?target ?property
+`;
+
+const LABEL_QUERY = `
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+  SELECT DISTINCT ?entity ?label WHERE {
+    {{graphStart}}
+      VALUES ?entity { {{iris}} }
+      ?entity (rdfs:label|skos:prefLabel) ?label .
+      FILTER(isLiteral(?label))
     {{graphEnd}}
   }
 `;
@@ -137,11 +164,6 @@ const INCOMING_RESTRICTIONS_QUERY = `
   }
 `;
 
-const LABEL_PREDICATES = [
-  'http://www.w3.org/2000/01/rdf-schema#label',
-  'http://www.w3.org/2004/02/skos/core#prefLabel'
-];
-
 @Injectable()
 export class DiagramService {
   constructor(
@@ -165,9 +187,9 @@ export class DiagramService {
     const queue: { iri: string; depth: number }[] = [{ iri: center, depth: 0 }];
     const collectedEdges: InternalEdge[] = [];
     const collectedEdgeKeys = new Set<string>();
-    const nodeIris = new Set<string>([center]);
+    const metadata = new Map<string, ClassMetadata>();
     const nodeKinds = new Map<string, DiagramNodeKind>();
-    let individualsTruncated = false;
+    let truncated = false;
 
     // A punned IRI (both class and individual) is drawn as a class.
     const markKind = (iri: string, kind: DiagramNodeKind) => {
@@ -176,7 +198,7 @@ export class DiagramService {
       }
     };
 
-    while (queue.length > 0) {
+    traversal: while (queue.length > 0) {
       const { iri, depth } = queue.shift()!;
       if (visited.has(iri)) continue;
       visited.add(iri);
@@ -184,20 +206,43 @@ export class DiagramService {
       if (depth >= safeRadius) continue;
 
       try {
-        const details = await this.entities.getEntityDetails(iri, workspace);
+        const entity = nodeKinds.get(iri) === 'class'
+          ? { type: 'class' as const, types: [] }
+          : await this.entities.getEntityType(iri, workspace);
         let edges: InternalEdge[];
 
-        if (details.type === 'class') {
+        if (entity.type === 'class') {
           markKind(iri, 'class');
-          const outgoingEdges = this.restrictionsToEdges(iri, details.restrictions);
-          const incomingEdges = await this.fetchIncomingRestrictionEdges(iri, workspace);
-          const instances = await this.fetchInstanceEdges(iri, workspace);
-          individualsTruncated ||= instances.truncated;
-          edges = [...outgoingEdges, ...incomingEdges, ...instances.edges];
-        } else if (details.type === 'individual') {
+          const [classMetadata, incoming, neighbors, instances] = await Promise.all([
+            this.entities.getClassMetadata([iri], workspace),
+            this.fetchIncomingRestrictionEdges(iri, workspace),
+            this.fetchClassNeighbors(iri, workspace),
+            this.fetchInstanceEdges(iri, workspace)
+          ]);
+          const classInfo = classMetadata.get(iri)!;
+          metadata.set(iri, classInfo);
+          const outgoing = this.classMembers(classInfo).flatMap((member): InternalEdge[] =>
+            member.targetIri ? [{
+              source: iri, targetIri: member.targetIri, property: member.property,
+              kind: member.kind, cardinality: member.cardinality, inheritedFrom: member.inheritedFrom,
+              sourceKind: 'class', targetKind: member.kind === 'hasValue' ? 'individual' : 'class'
+            }] : []);
+          const uniqueNeighbors = neighbors.filter((edge) => edge.kind === 'subClassOf' ||
+            !incoming.some((r) => r.source === edge.source && r.property === edge.property));
+          truncated ||= instances.truncated;
+          const parents = uniqueNeighbors.filter((e) => e.kind === 'subClassOf' && e.source === iri);
+          const children = uniqueNeighbors.filter((e) => e.kind === 'subClassOf' && e.targetIri === iri);
+          // Keep the hierarchy navigable even when a highly connected class hits the edge cap.
+          edges = [
+            ...parents, ...children.slice(0, 1),
+            ...outgoing.filter((e) => !e.inheritedFrom),
+            ...incoming, ...instances.edges, ...uniqueNeighbors.filter((e) => e.kind === 'domainRange'),
+            ...children.slice(1), ...outgoing.filter((e) => e.inheritedFrom)
+          ];
+        } else if (entity.type === 'individual') {
           markKind(iri, 'individual');
           edges = [
-            ...this.typesToEdges(iri, details.types),
+            ...this.typesToEdges(iri, entity.types),
             ...(await this.fetchAssertionEdges(iri, workspace))
           ];
         } else {
@@ -210,11 +255,13 @@ export class DiagramService {
             continue;
           }
 
+          if (collectedEdges.length >= this.maxEdges) {
+            truncated = true;
+            break traversal;
+          }
           collectedEdgeKeys.add(edgeKey);
           collectedEdges.push(edge);
 
-          nodeIris.add(edge.source);
-          nodeIris.add(edge.targetIri);
           markKind(edge.source, edge.sourceKind);
           markKind(edge.targetIri, edge.targetKind);
 
@@ -224,49 +271,41 @@ export class DiagramService {
           }
         }
       } catch (error) {
-        // A missing neighbor is skipped; a missing center is an error.
-        if (iri === center) {
-          throw error;
-        }
+        if (iri === center || !(error instanceof NotFoundException)) throw error;
       }
     }
 
-    const truncated = collectedEdges.length > this.maxEdges || individualsTruncated;
-    const limitedEdges = collectedEdges.slice(0, this.maxEdges);
-
-    // Rebuild nodeIris to only include nodes that are part of the limited edges (plus the center)
-    // This ensures we don't return disconnected nodes if we truncated the graph
     const finalNodeIris = new Set<string>([center]);
     const propertyIris = new Set<string>();
     
-    for (const edge of limitedEdges) {
+    for (const edge of collectedEdges) {
       finalNodeIris.add(edge.source);
       finalNodeIris.add(edge.targetIri);
-      if (edge.kind !== 'instanceOf') {
+      if (!FIXED_LABELS.has(edge.property)) {
         propertyIris.add(edge.property);
       }
     }
 
-    const labels = await this.fetchLabels([...Array.from(finalNodeIris), ...Array.from(propertyIris)], workspace, lang);
+    const labels = await this.fetchLabels([...finalNodeIris, ...propertyIris], workspace, lang);
 
-    const nodes: DiagramNode[] = Array.from(finalNodeIris).map((iri) => ({
-      id: this.stableId(['node', iri]),
+    const baseNodes: DiagramNode[] = Array.from(finalNodeIris).map((iri) => ({
+      id: diagramId(['node', iri]),
       iri,
       label: labels.get(iri) ?? this.iriFragment(iri),
       isCenter: iri === center,
       kind: nodeKinds.get(iri) ?? 'class'
     }));
 
+    const nodes = await this.enrichNodes(baseNodes, workspace, lang, metadata);
     const nodeIdByIri = new Map(nodes.map((node) => [node.iri, node.id] as const));
 
-    const responseEdges: DiagramEdge[] = limitedEdges.map((edge) => ({
-      id: this.stableId(['edge', edge.source, edge.property, edge.targetIri, edge.kind, edge.cardinality ?? '']),
-      source: nodeIdByIri.get(edge.source) ?? this.stableId(['node', edge.source]),
-      target: nodeIdByIri.get(edge.targetIri) ?? this.stableId(['node', edge.targetIri]),
+    const responseEdges: DiagramEdge[] = collectedEdges.map((edge) => ({
+      id: diagramId(['edge', edge.source, edge.property, edge.targetIri, edge.kind, edge.cardinality ?? '', ...(edge.inheritedFrom ? [edge.inheritedFrom] : [])]),
+      source: nodeIdByIri.get(edge.source) ?? diagramId(['node', edge.source]),
+      target: nodeIdByIri.get(edge.targetIri) ?? diagramId(['node', edge.targetIri]),
       property: edge.property,
-      label: edge.kind === 'instanceOf'
-        ? INSTANCE_OF_LABEL
-        : labels.get(edge.property) ?? this.iriFragment(edge.property),
+      label: FIXED_LABELS.get(edge.property) ?? labels.get(edge.property) ?? this.iriFragment(edge.property),
+      inheritedFrom: edge.inheritedFrom,
       kind: edge.kind,
       cardinality: edge.cardinality
     }));
@@ -280,33 +319,85 @@ export class DiagramService {
     };
   }
 
-  private restrictionsToEdges(center: string, restrictions: Restriction[]): InternalEdge[] {
-    const edges: InternalEdge[] = [];
-    for (const restriction of restrictions) {
-      const target = this.restrictionTargetIri(restriction);
-      if (!target) {
-        continue;
+  async enrichNodes(
+    nodes: DiagramNode[], workspace?: string, lang = DEFAULT_LANGUAGE,
+    known = new Map<string, ClassMetadata>()
+  ): Promise<DiagramNode[]> {
+    const missing = nodes.filter((n) => n.kind === 'class' && !known.has(n.iri));
+    const boundary = await this.entities.getClassMetadata(missing.map((n) => n.iri), workspace);
+    const metadata = new Map([...known, ...boundary]);
+    const members = new Map([...metadata].map(([iri, info]) => [iri, this.classMembers(info)]));
+    const iris = new Set<string>();
+    for (const list of members.values()) {
+      for (const member of list) {
+        iris.add(member.property);
+        if (member.valueIri) iris.add(member.valueIri);
       }
-      const cardinality = 'cardinality' in restriction ? restriction.cardinality : undefined;
-      edges.push({
-        source: center,
-        targetIri: target,
-        property: restriction.property,
-        kind: restriction.kind,
-        cardinality,
-        sourceKind: 'class',
-        // owl:hasValue names an individual; every other restriction names a class or datatype.
-        targetKind: restriction.kind === 'hasValue' ? 'individual' : 'class'
-      });
     }
-    return edges;
+    const labels = await this.fetchLabels([...iris], workspace, lang);
+    return nodes.map((node) => {
+      const fields = members.get(node.iri);
+      if (!fields) return node;
+      const attributes = fields.map(({ valueIri, ...field }): DiagramAttribute => ({
+        ...field, label: labels.get(field.property) ?? this.iriFragment(field.property),
+        value: valueIri ? labels.get(valueIri) ?? this.iriFragment(valueIri) : field.value
+      }));
+      return {
+        ...node, ...(attributes.length ? { attributes } : {}),
+        ...(metadata.get(node.iri)?.enumeration ? { enumeration: true } : {}),
+        ...(metadata.get(node.iri)?.classifier ? { classifier: true } : {})
+      };
+    });
+  }
+
+  private classMembers(metadata: ClassMetadata): ClassMember[] {
+    const fields: ClassMember[] = [];
+    const key = (property: string, value: string | undefined, owner: string | undefined) =>
+      JSON.stringify([property, value, owner]);
+    const covered = new Set<string>();
+    for (const restriction of metadata.restrictions) {
+      const { property, kind, inheritedFrom } = restriction;
+      const term = restriction.kind === 'hasValue' ? restriction.value : restriction.target;
+      // Anonymous expressions have no navigable entity of their own.
+      if (term?.value.startsWith('urn:blank:')) continue;
+      const declared = metadata.properties.filter((p) => p.property === property);
+      // An unqualified cardinality applies to all values of the property.
+      // Keep it as a member when the range is unknown or ambiguous.
+      const ranges = new Set(declared.map((p) => p.range));
+      const range = !term && ranges.size === 1 ? declared[0]?.range : undefined;
+      const valueIri = term?.type === 'literal' ? undefined : term?.value ?? range;
+      const literalProperty = term?.type === 'datatype' || declared.some((p) => p.datatype)
+        || valueIri?.startsWith('http://www.w3.org/2001/XMLSchema#');
+      fields.push({
+        property, kind, inheritedFrom, valueIri, value: term?.type === 'literal' ? term.value : undefined,
+        targetIri: literalProperty ? undefined : valueIri,
+        cardinality: 'cardinality' in restriction ? restriction.cardinality : undefined
+      });
+      covered.add(key(property, valueIri, inheritedFrom));
+    }
+    for (const { property, range, datatype, inheritedFrom } of metadata.properties) {
+      if (!covered.has(key(property, range, inheritedFrom))) {
+        fields.push({ property, kind: 'domainRange', inheritedFrom, valueIri: range,
+          targetIri: datatype || range?.startsWith('http://www.w3.org/2001/XMLSchema#') ? undefined : range });
+      }
+    }
+    return fields;
+  }
+
+  private async fetchClassNeighbors(iri: string, workspace?: string): Promise<InternalEdge[]> {
+    const rows = await this.graphStore.select(this.prepareQuery(CLASS_NEIGHBORS_QUERY, workspace),
+      { entity: { type: 'iri', value: iri } }, workspace, EXPLICIT_STATEMENTS);
+    return rows.map(({ source, target, property }) => ({
+      source: source.value, targetIri: target.value, property: property?.value ?? SUBCLASS_OF,
+      kind: property ? 'domainRange' : 'subClassOf', sourceKind: 'class', targetKind: 'class'
+    }));
   }
 
   private async fetchIncomingRestrictionEdges(targetIri: string, workspace?: string): Promise<InternalEdge[]> {
     const rows = await this.graphStore.select(
       this.prepareQuery(INCOMING_RESTRICTIONS_QUERY, workspace),
       { entity: { type: 'iri', value: targetIri } },
-      workspace
+      workspace, EXPLICIT_STATEMENTS
     );
 
     const edges: InternalEdge[] = [];
@@ -344,7 +435,7 @@ export class DiagramService {
     const rows = await this.graphStore.select(
       this.prepareQuery(CLASS_INSTANCES_QUERY, workspace),
       { entity: { type: 'iri', value: classIri }, limit: this.maxIndividualsPerClass + 1 },
-      workspace
+      workspace, EXPLICIT_STATEMENTS
     );
     const individuals = rows
       .map((row) => (row.ind?.type === 'iri' ? row.ind.value : undefined))
@@ -379,8 +470,8 @@ export class DiagramService {
   private async fetchAssertionEdges(individual: string, workspace?: string): Promise<InternalEdge[]> {
     const params = { entity: { type: 'iri', value: individual } } as const;
     const [outgoing, incoming] = await Promise.all([
-      this.graphStore.select(this.prepareQuery(OUTGOING_ASSERTIONS_QUERY, workspace), params, workspace),
-      this.graphStore.select(this.prepareQuery(INCOMING_ASSERTIONS_QUERY, workspace), params, workspace)
+      this.graphStore.select(this.prepareQuery(OUTGOING_ASSERTIONS_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS),
+      this.graphStore.select(this.prepareQuery(INCOMING_ASSERTIONS_QUERY, workspace), params, workspace, EXPLICIT_STATEMENTS)
     ]);
 
     const edges: InternalEdge[] = [];
@@ -427,23 +518,7 @@ export class DiagramService {
   }
 
   private internalEdgeKey(edge: InternalEdge): string {
-    return `${edge.source}|${edge.property}|${edge.targetIri}|${edge.kind}|${edge.cardinality ?? ''}`;
-  }
-
-  private restrictionTargetIri(restriction: Restriction): string | undefined {
-    switch (restriction.kind) {
-      case 'some':
-      case 'all':
-        return restriction.target.type === 'iri' ? restriction.target.value : undefined;
-      case 'hasValue':
-        return restriction.value.type === 'iri' ? restriction.value.value : undefined;
-      case 'min':
-      case 'max':
-      case 'exact':
-        return restriction.target?.type === 'iri' ? restriction.target.value : undefined;
-      default:
-        return undefined;
-    }
+    return JSON.stringify([edge.source, edge.property, edge.targetIri, edge.kind, edge.cardinality, edge.inheritedFrom]);
   }
 
   private prepareQuery(query: string, workspace?: string): string {
@@ -459,24 +534,24 @@ export class DiagramService {
 
   private async fetchLabels(iris: string[], workspace: string | undefined, lang: string): Promise<Map<string, string>> {
     const labels = new Map<string, string>();
-    for (const iri of iris) {
-      const literals: Array<{ value: string; language?: string }> = [];
-      for (const predicate of LABEL_PREDICATES) {
-        const rows = await this.graphStore.select(
-          this.prepareQuery(LABEL_QUERY, workspace),
-          { entity: { type: 'iri', value: iri }, predicate: { type: 'iri', value: predicate } },
-          workspace
-        );
-        for (const row of rows) {
-          if (row.label?.type === 'literal') {
-            literals.push({ value: row.label.value, language: row.label.language });
-          }
-        }
-      }
+    if (!iris.length) return labels;
+    const params: Record<string, { type: 'iri'; value: string }> = {};
+    const terms = [...new Set(iris)].map((iri, index) => {
+      params[`iri${index}`] = { type: 'iri', value: iri };
+      return `{{iri${index}}}`;
+    });
+    const query = LABEL_QUERY.replace('{{iris}}', terms.join(' '));
+    const rows = await this.graphStore.select(this.prepareQuery(query, workspace), params, workspace, EXPLICIT_STATEMENTS);
+    const grouped = new Map<string, Array<{ value: string; language?: string }>>();
+    for (const { entity, label } of rows) {
+      if (label?.type !== 'literal') continue;
+      const group = grouped.get(entity.value) ?? [];
+      group.push(label);
+      grouped.set(entity.value, group);
+    }
+    for (const [iri, literals] of grouped) {
       const best = pickByLanguage(literals, lang);
-      if (best) {
-        labels.set(iri, best.value);
-      }
+      if (best) labels.set(iri, best.value);
     }
     return labels;
   }
@@ -486,15 +561,9 @@ export class DiagramService {
     return parts[parts.length - 1] || iri;
   }
 
-  private stableId(parts: Array<string | number>): string {
-    const hash = createHash('sha256');
-    for (const part of parts) {
-      hash.update(String(part));
-      hash.update('|');
-    }
-    return hash.digest('hex').slice(0, 16);
-  }
 }
+
+type ClassMember = Omit<DiagramAttribute, 'label'> & { valueIri?: string };
 
 type InternalEdge = {
   source: string;
@@ -502,6 +571,7 @@ type InternalEdge = {
   property: string;
   kind: DiagramEdgeKind;
   cardinality?: number;
+  inheritedFrom?: string;
   sourceKind: DiagramNodeKind;
   targetKind: DiagramNodeKind;
 };

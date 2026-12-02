@@ -19,7 +19,7 @@ const TERMS = {
   subPropertyOf: { plain: "More specific version of", owl: "SubProperty Of" },
   domain: { plain: "Applies to", owl: "Domain" },
   range: { plain: "Value is", owl: "Range" },
-  restrictions: { plain: "Rules", owl: "Direct Restrictions" },
+  restrictions: { plain: "Rules", owl: "Restrictions" },
   restriction: { plain: "Rule", owl: "Restriction" },
   types: { plain: "Is a", owl: "Types" },
   instanceOf: { plain: "Is a", owl: "Instance of" },
