@@ -1,4 +1,5 @@
 const path = require("path");
+const { PHASE_DEVELOPMENT_SERVER } = require("next/constants");
 const { normalizeBasePath } = require("./base-path");
 
 // Optional path prefix, e.g. "/ow", for serving the app below the root of a
@@ -7,7 +8,9 @@ const { normalizeBasePath } = require("./base-path");
 // starts (see base-path.js).
 const basePath = normalizeBasePath(process.env.BASE_PATH);
 
-module.exports = {
+module.exports = (phase) => ({
+  // A production build can run while the development server is serving the workbench.
+  distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
   reactStrictMode: true,
   basePath,
   // Exposed to client code, which builds the /api URL from it.
@@ -18,4 +21,4 @@ module.exports = {
   // Trace from the workspace root so @acme/shared and hoisted dependencies
   // are included in the standalone output.
   outputFileTracingRoot: path.join(__dirname, "../.."),
-};
+});

@@ -46,10 +46,26 @@ describe("diagram editing", () => {
 
   it("toggles multiplicity on fields and edges without changing the model", () => {
     const data = { ...graph, nodes: [node("whole", { attributes: [{ property: "urn:cost", label: "cost", kind: "exact", cardinality: 0 }] }), ...graph.nodes.slice(1)] }
-    const result = presentDiagram(data, new Set(), new Set(), { cardinalities: false, uml: false }, new Set())
+    const result = presentDiagram(data, new Set(), new Set(["whole"]), { cardinalities: false, uml: false }, new Set())
     expect(result.nodes[0].rows[0].text).toBe("cost")
     expect(result.edges[0].label).toBe("isPartOf")
+    expect(result.edges[0].cardinalityLabel).toBeUndefined()
     expect(multiplicity({ kind: "exact", cardinality: 0 })).toBe("0")
     expect(multiplicity({ kind: "hasValue" })).toBe("1..*")
+  })
+
+  it("uses compact graph nodes while keeping inherited fields visible and declared fields accessible", () => {
+    const data: DiagramResponse = { ...graph, nodes: [node("whole", { attributes: [
+      { property: "urn:own", label: "Own", kind: "domainRange" },
+      { property: "urn:shared", label: "Shared", kind: "domainRange", inheritedFrom: "urn:parent" },
+    ] }), ...graph.nodes.slice(1)] }
+    const view = (open: string[]) => presentDiagram(data, new Set(), new Set(open), { cardinalities: true, uml: false }, new Set())
+    const compact = view([])
+    expect(compact.nodes[0].rows).toEqual([{ text: "Shared", provenance: "urn:parent", iri: undefined }])
+    expect(compact.nodes[0].foldLabel).toBe("+1 field")
+    expect(compact.nodes.find(n => n.kind === "individual")).toMatchObject({ shape: "ellipse", rows: [] })
+    expect(compact.nodes[0].width).toBeLessThan(present(data).nodes.find(n => n.id === "whole")!.width)
+    expect(view(["whole"]).nodes[0].rows.map(r => r.text)).toEqual(["Own", "Shared"])
+    expect(compact.edges[0]).toMatchObject({ label: "isPartOf", cardinalityLabel: "[1..*]" })
   })
 })

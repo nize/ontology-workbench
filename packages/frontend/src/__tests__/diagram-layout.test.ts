@@ -72,6 +72,22 @@ describe('edge routing', () => {
     expect(crosses(routes[loop.id].path, source)).toBe(false)
     expect(points(routes[loop.id].path).length).toBeGreaterThan(2)
   })
+
+  it('curves graph connections, docks them on an ellipse, and reroutes when a dragged node obstructs them', () => {
+    const oval: LayoutBox = { ...target, y: 120, shape: 'ellipse' }
+    const parallel = { ...edge('a', 'b', 'urn:other'), cardinalityLabel: '[1]' }
+    const routes = routeDiagramEdges([source, oval], [line, parallel], {}, 'graph')
+    const path = routes[parallel.id].path
+    expect(path).toContain(' C')
+    expect(path).not.toBe(routes[line.id].path)
+    const [x, y] = path.split(' ').at(-1)!.split(',').map(Number)
+    expect(((x - oval.x - 60) / 60) ** 2 + ((y - oval.y - 28) / 28) ** 2).toBeCloseTo(1)
+    expect(Math.hypot(routes[parallel.id].cardinality!.x - x, routes[parallel.id].cardinality!.y - y)).toBeLessThan(65)
+    const block = { ...node('block'), x: 240, y: 64 }
+    const detour = routeDiagramEdges([source, oval, block], [line], {}, 'graph')[line.id].path
+    expect(detour).not.toContain(' C')
+    expect(crosses(detour, block)).toBe(false)
+  })
 })
 
 describe('relationship preferences', () => {

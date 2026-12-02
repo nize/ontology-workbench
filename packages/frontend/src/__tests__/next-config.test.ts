@@ -3,14 +3,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const configPath = require.resolve('../../next.config.js');
+const { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } = require('next/constants');
 const { PLACEHOLDER, normalizeBasePath, applyBasePath, fixRoutesManifest } = require('../../base-path.js');
 
 // next.config.js reads BASE_PATH when it is loaded, so each case loads it fresh.
-function loadConfig(basePath: string | undefined) {
+function loadConfig(basePath: string | undefined, phase = PHASE_PRODUCTION_BUILD) {
   if (basePath === undefined) delete process.env.BASE_PATH;
   else process.env.BASE_PATH = basePath;
   delete require.cache[configPath];
-  return require(configPath);
+  return require(configPath)(phase);
 }
 
 describe('next.config basePath', () => {
@@ -23,6 +24,13 @@ describe('next.config basePath', () => {
     const config = loadConfig(undefined);
     expect(config.basePath).toBe('');
     expect(config.env.NEXT_PUBLIC_BASE_PATH).toBe('');
+  });
+
+  it('isolates live development bundles while production builds and serves from the same directory', () => {
+    const development = loadConfig(undefined, PHASE_DEVELOPMENT_SERVER);
+    const production = loadConfig(undefined, PHASE_PRODUCTION_BUILD);
+    expect(development.distDir).not.toBe(production.distDir);
+    expect(loadConfig(undefined, PHASE_PRODUCTION_SERVER).distDir).toBe(production.distDir);
   });
 
   it('uses BASE_PATH for routes and for the client API prefix', () => {

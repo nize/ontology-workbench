@@ -4,7 +4,7 @@ import { relationshipDirection, type LayoutPreferences } from './relationship-pr
 type Side = 'north' | 'east' | 'south' | 'west'
 type Rect = { left: number; top: number; right: number; bottom: number }
 type Port = { box: LayoutBox; side: Side; opposite: number; index: number; count: number }
-export interface RoutedEdge { path: string; label: Point }
+export interface RoutedEdge { path: string; label: Point; cardinality?: Point }
 
 const clearance = 8
 const stub = 16
@@ -82,8 +82,40 @@ function portPoint({ box, side, index, count }: Port) {
   const span = horizontal ? box.height : box.width
   const offset = (index - (count - 1) / 2) * Math.min(20, span / (count + 1))
   const normal = normals[side], c = center(box)
-  const point = { x: c.x + normal.x * box.width / 2 + (horizontal ? 0 : offset), y: c.y + normal.y * box.height / 2 + (horizontal ? offset : 0) }
-  return { point, lead: { x: point.x + normal.x * stub, y: point.y + normal.y * stub } }
+  const boundary = { x: c.x + normal.x * box.width / 2 + (horizontal ? 0 : offset), y: c.y + normal.y * box.height / 2 + (horizontal ? offset : 0) }
+  // Several edges can dock off-center on the same side of an individual.
+  const scale = box.shape === 'ellipse' ? Math.sqrt(1 - (2 * offset / span) ** 2) : 1
+  const point = { x: boundary.x + normal.x * box.width / 2 * (scale - 1), y: boundary.y + normal.y * box.height / 2 * (scale - 1) }
+  return { point, lead: { x: boundary.x + normal.x * stub, y: boundary.y + normal.y * stub } }
+}
+
+const xy = (p: Point) => `${p.x},${p.y}`
+
+/** A smooth connection between the same allocated ports used by the obstacle router. */
+function graphCurve(source: Port, target: Port, obstacles: readonly (Rect & { id: string })[]) {
+  if (source.box === target.box) return
+  const a = portPoint(source).point, b = portPoint(target).point
+  const normal = normals[source.side]
+  const gap = (b.x - a.x) * normal.x + (b.y - a.y) * normal.y
+  if (gap <= 0) return
+  const reach = Math.min(gap / 2, 100)
+  const c = { x: a.x + normal.x * reach, y: a.y + normal.y * reach }
+  const d = { x: b.x - normal.x * reach, y: b.y - normal.y * reach }
+  const points: Point[] = [a]
+  const steps = a.x === b.x || a.y === b.y ? 1 : 12
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, u = 1 - t
+    const p = { x: u ** 3 * a.x + 3 * u ** 2 * t * c.x + 3 * u * t ** 2 * d.x + t ** 3 * b.x,
+      y: u ** 3 * a.y + 3 * u ** 2 * t * c.y + 3 * u * t ** 2 * d.y + t ** 3 * b.y }
+    // Both coordinates are monotone, so these bounds contain the entire
+    // subcurve. If it approaches a third node, use its routed detour instead.
+    const prev = points[i - 1]
+    const bounds = { left: Math.min(prev.x, p.x), right: Math.max(prev.x, p.x),
+      top: Math.min(prev.y, p.y), bottom: Math.max(prev.y, p.y) }
+    if (obstacles.some(r => r.id !== source.box.id && r.id !== target.box.id && overlaps(r, bounds))) return
+    points.push(p)
+  }
+  return { points, path: `M${xy(a)} C${xy(c)} ${xy(d)} ${xy(b)}` }
 }
 
 function route(source: Port, target: Port, obstacles: readonly Rect[]) {
@@ -116,17 +148,22 @@ function overlaps(a: Rect, b: Rect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-function positionLabel(points: readonly Point[], text: string, obstacles: Rect[]) {
+function positionLabel(points: readonly Point[], text: string, obstacles: Rect[], nearTarget = false) {
   const width = Math.min(174, text.length * 6 + 12), height = 18
+  const target = points[points.length - 1]
   let best: { score: number; point: Point; rect: Rect } | undefined
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i]
     const horizontal = a.y === b.y
-    for (const fraction of [0.5, 0.3, 0.7]) {
+    const fractions = [0.5, 0.3, 0.7]
+    if (nearTarget && b === target) fractions.push(Math.max(0, 1 - 30 / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))))
+    for (const fraction of fractions) {
       const point = { x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y) }
       const rect = { left: point.x - width / 2, right: point.x + width / 2, top: point.y - height / 2, bottom: point.y + height / 2 }
       const collisions = obstacles.reduce((n, r) => n + Number(overlaps(rect, r)), 0)
-      const score = collisions * 10000 + Math.abs(fraction - 0.5) * 12 - Math.min(250, length(a, b)) - (horizontal ? 16 : 0)
+      const placement = nearTarget ? Math.abs(Math.hypot(point.x - target.x, point.y - target.y) - 30)
+        : Math.abs(fraction - 0.5) * 12 - Math.min(250, length(a, b)) - (horizontal ? 16 : 0)
+      const score = collisions * 10000 + placement
       if (!best || score < best.score) best = { score, rect, point }
     }
   }
@@ -136,10 +173,11 @@ function positionLabel(points: readonly Point[], text: string, obstacles: Rect[]
 }
 
 /** Allocate ports and route against current rectangles, including previously unrelated dragged obstacles. */
-export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {}): Record<string, RoutedEdge> {
+export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {},
+  style: 'graph' | 'uml' = 'uml'): Record<string, RoutedEdge> {
   const byId = new Map(boxes.map((box) => [box.id, box]))
-  const obstacles = boxes.map((b) => ({ left: b.x - clearance, top: b.y - clearance, right: b.x + b.width + clearance, bottom: b.y + b.height + clearance }))
-  const labelObstacles = [...obstacles]
+  const obstacles = boxes.map((b) => ({ id: b.id, left: b.x - clearance, top: b.y - clearance, right: b.x + b.width + clearance, bottom: b.y + b.height + clearance }))
+  const labelObstacles: Rect[] = [...obstacles]
   const ports = new Map<LayoutBox, Partial<Record<Side, Port[]>>>()
   function port(box: LayoutBox, side: Side, opposite: number) {
     const result = { box, side, opposite, index: 0, count: 1 }
@@ -168,8 +206,10 @@ export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly L
     list.forEach((port, i) => { port.index = i; port.count = list.length })
   }
   return Object.fromEntries(connections.map(({ edge, source, target }) => {
-    const points = route(source, target, obstacles)
-    const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')
-    return [edge.id, { path, label: positionLabel(points, edge.label ?? '', labelObstacles) }]
+    const curve = style === 'graph' ? graphCurve(source, target, obstacles) : undefined
+    const points = curve?.points ?? route(source, target, obstacles)
+    const path = curve?.path ?? points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xy(p)}`).join(' ')
+    const cardinality = edge.cardinalityLabel ? positionLabel(points, edge.cardinalityLabel, labelObstacles, true) : undefined
+    return [edge.id, { path, label: positionLabel(points, edge.label ?? '', labelObstacles), cardinality }]
   }))
 }

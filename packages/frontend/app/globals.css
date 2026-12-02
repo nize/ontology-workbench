@@ -97,6 +97,51 @@
 .diagram-focus { border-color: #4787a3; }
 .diagram-selected { outline: 2px solid #3482ac; outline-offset: 2px; }
 .diagram-card:hover, .diagram-card:focus-within { z-index: 1; }
+
+.diagram-graph {
+  @apply bg-slate-50 dark:bg-slate-950;
+  --diagram-arrow-background: #f8fafc;
+  background-image: none;
+}
+.dark .diagram-graph { --diagram-arrow-background: #020617; }
+.diagram-graph .diagram-card {
+  @apply rounded-lg border-slate-400 bg-white text-slate-900 shadow-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-50;
+}
+.diagram-graph .diagram-focus {
+  @apply border-2 border-sky-600 bg-sky-100 text-sky-900 dark:border-sky-400 dark:bg-sky-900 dark:text-sky-50;
+}
+.diagram-graph .diagram-individual {
+  @apply rounded-[50%] border-violet-600 bg-violet-50 text-violet-900 dark:border-violet-400 dark:bg-violet-950 dark:text-violet-100;
+  border-width: 1.5px;
+}
+.diagram-graph .diagram-individual.diagram-focus {
+  @apply bg-violet-200 dark:bg-violet-900;
+  border-width: 2.5px;
+}
+.diagram-graph .diagram-focus.diagram-selected { outline: none; }
+.diagram-graph .diagram-node-title { @apply text-xs font-normal; font-style: inherit; line-height: 15px; }
+.diagram-graph .diagram-focus .diagram-node-title { @apply font-bold; }
+.diagram-graph .diagram-node-label {
+  @apply line-clamp-5 whitespace-normal;
+  overflow-wrap: anywhere;
+}
+.diagram-graph .diagram-field, .diagram-graph .diagram-fold {
+  @apply border-0 text-[10px];
+  line-height: 15px;
+}
+.diagram-graph .diagram-field { height: 16px; }
+.diagram-graph .diagram-fold { height: 17px; }
+.diagram-graph .diagram-edge { @apply text-slate-400 dark:text-slate-500; stroke-linejoin: round; }
+.diagram-graph .diagram-edge.instanceOf, .diagram-graph .diagram-edge.assertion { @apply text-violet-400 dark:text-violet-500; }
+.diagram-graph .diagram-edge.derived path { @apply text-amber-600 dark:text-amber-500; stroke-width: 2px; }
+.diagram-graph .diagram-edge-label {
+  @apply fill-slate-500 stroke-white dark:fill-slate-400 dark:stroke-slate-950;
+  font-size: 10px;
+  stroke-width: 6px;
+}
+.diagram-graph .diagram-edge-label.instanceOf, .diagram-graph .diagram-edge-label.derived { font-style: italic; }
+.diagram-graph .diagram-edge-label.derived { @apply fill-amber-700 dark:fill-amber-400; }
+
 .diagram-menu-trigger {
   @apply inline-flex cursor-pointer list-none items-center gap-1 rounded px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline;
 }

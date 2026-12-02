@@ -16,6 +16,7 @@ export interface CanvasHandle {
 }
 
 interface Props {
+  uml: boolean
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   preferences: LayoutPreferences
@@ -32,7 +33,7 @@ interface Props {
 
 const initialCamera = { x: 0, y: 0, zoom: 1 }
 
-function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDivElement): Camera {
+function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDivElement, frameFocus = false): Camera {
   const placed = nodes.filter(n => positions[n.id])
   if (!placed.length) return initialCamera
   const left = Math.min(...placed.map(n => positions[n.id].x))
@@ -41,6 +42,15 @@ function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDiv
   const bottom = Math.max(...placed.map(n => positions[n.id].y + n.height))
   const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 64) / (right - left),
     (container.clientHeight - 80) / (bottom - top)))
+  const focus = frameFocus && placed.find(n => n.isCenter)
+  const readableZoom = placed.length <= 8 ? 1 : 0.75
+  if (focus && zoom < readableZoom) {
+    const p = positions[focus.id]
+    const cx = (right - left) * readableZoom > container.clientWidth ? p.x + focus.width / 2 : (left + right) / 2
+    const cy = (bottom - top) * readableZoom > container.clientHeight ? p.y + focus.height / 2 : (top + bottom) / 2
+    return { zoom: readableZoom, x: container.clientWidth / 2 - cx * readableZoom,
+      y: container.clientHeight / 2 - cy * readableZoom }
+  }
   return { zoom, x: (container.clientWidth - (left + right) * zoom) / 2,
     y: (container.clientHeight - (top + bottom) * zoom) / 2 }
 }
@@ -82,7 +92,7 @@ function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positi
 }
 
 export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
-  { nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onHide }, ref
+  { uml, nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onHide }, ref
 ) {
   const surface = React.useRef<HTMLDivElement>(null)
   const [positions, setPositions] = React.useState<Positions>(saved?.positions ?? {})
@@ -108,22 +118,22 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     const commit = () => { last.current = { preferences: key, revision, sizes } }
     setError(false)
     if (!full && nodes.every(n => latest.current[n.id])) {
-      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current))
+      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current, !uml))
       commit()
       return
     }
-    layoutDiagram(nodes, edges, preferences).then(planned => {
+    layoutDiagram(nodes, edges, preferences, uml ? "uml" : "graph").then(planned => {
       if (!active || !surface.current) return
       const first = !previous && !Object.keys(latest.current).length
       const placed = full || first ? { ...latest.current, ...planned } : placeAdditions(nodes, planned, latest.current, edges)
       moveNodes(placed)
-      if (first || full) setCamera(fitCamera(nodes, placed, surface.current))
+      if (first || full) setCamera(fitCamera(nodes, placed, surface.current, !uml))
       commit()
     }).catch(cause => {
       if (active) { console.error("Diagram layout failed", cause); setError(true) }
     })
     return () => { active = false }
-  }, [nodes, edges, preferences, revision, saved, moveNodes])
+  }, [nodes, edges, preferences, revision, saved, moveNodes, uml])
 
   React.useImperativeHandle(ref, () => ({
     geometry: () => nodes.every(n => positions[n.id]) ? { positions, viewport: camera } : null,
@@ -143,8 +153,8 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
   }, [])
 
   const boxes = React.useMemo(() => nodes.filter(n => positions[n.id]).map(n => ({ ...n, ...positions[n.id] })), [nodes, positions])
-  const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]), preferences),
-    [boxes, edges, positions, preferences])
+  const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]),
+    preferences, uml ? "uml" : "graph"), [boxes, edges, positions, preferences, uml])
 
   function start(event: React.PointerEvent, id?: string) {
     if (event.button !== 0 || !event.isPrimary) return
@@ -174,54 +184,60 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       setCamera(prev => scaleAt(prev, p, factor))
     }
   }
-  return <div ref={surface} aria-label="Diagram canvas" className="diagram-surface relative min-h-0 flex-1 touch-none overflow-hidden"
+  return <div ref={surface} aria-label="Diagram canvas" className={cn("diagram-surface relative min-h-0 flex-1 touch-none overflow-hidden", !uml && "diagram-graph")}
     onPointerDown={e => start(e)} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
     onClickCapture={e => { if (suppressClick.current) { e.stopPropagation(); suppressClick.current = false } }}>
     <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.zoom})` }}>
       <svg width="1" height="1" className="pointer-events-none absolute overflow-visible" aria-hidden="true">
         <defs>
-          {["arrow", "generalization"].map(type => <marker key={type} id={marker + type} viewBox="0 0 10 10"
-            refX="9" refY="5" markerWidth={type === "generalization" ? 11 : 8} markerHeight={type === "generalization" ? 11 : 8}
-            orient="auto" markerUnits="userSpaceOnUse">
-            <path d="M1 1 L9 5 L1 9 Z" stroke="context-stroke" fill={type === "generalization" ? "hsl(var(--card))" : "context-stroke"} />
-          </marker>)}
+          {["relation", "subClassOf", "instanceOf", "assertion", "derived"].map(kind => {
+            const hollow = kind === "subClassOf" || kind === "instanceOf"
+            return <marker key={kind} id={marker + kind} className={cn("diagram-edge", kind)} viewBox="0 0 10 10"
+              refX="9" refY="5" markerWidth={hollow ? 11 : 8} markerHeight={hollow ? 11 : 8} orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M1 1 L9 5 L1 9 Z" style={{ strokeDasharray: "none" }} stroke="currentColor"
+                fill={hollow ? "var(--diagram-arrow-background, hsl(var(--card)))" : "currentColor"} />
+            </marker>
+          })}
         </defs>
         {edges.map(edge => {
           const route = routes[edge.id]
           if (!route) return null
+          const arrow = ["subClassOf", "instanceOf", "assertion", "derived"].includes(edge.kind) ? edge.kind : "relation"
           return <g key={edge.id} className={cn("diagram-edge", edge.kind, edge.inheritedFrom && "inherited")}>
             <path d={route.path} fill="none" stroke="currentColor" strokeWidth="1.5"
-              markerEnd={`url(#${marker}${edge.kind === "subClassOf" || edge.kind === "instanceOf" ? "generalization" : "arrow"})`} />
+              markerEnd={`url(#${marker}${arrow})`} />
           </g>
         })}
         {edges.map(edge => {
-          const p = routes[edge.id]?.label
-          return p && <text key={edge.id} x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central"
-            className={cn("diagram-edge-label", edge.inheritedFrom && "italic")}>{edge.label}
+          const route = routes[edge.id]
+          return route && <g key={edge.id} textAnchor="middle" dominantBaseline="central"
+            className={cn("diagram-edge-label", edge.kind, edge.inheritedFrom && "italic")}>
             <title>{edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.label}</title>
-          </text>
+            <text x={route.label.x} y={route.label.y}>{edge.label}</text>
+            {route.cardinality && <text x={route.cardinality.x} y={route.cardinality.y}>{edge.cardinalityLabel}</text>}
+          </g>
         })}
       </svg>
       {boxes.map(node => <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
         node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
         style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
-        <button type="button" className="flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
-          style={{ height: node.stereotype ? 55 : 38 }} title={node.iri} aria-label={`Select ${node.label}`}
+        <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
+          style={{ height: node.titleHeight }} title={`${node.label}\n${node.iri}`} aria-label={`Select ${node.label}`}
           aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
           {node.stereotype && <span className="text-[11px] font-normal text-muted-foreground">{node.stereotype}</span>}
           <span className="flex max-w-full items-center gap-1">
-            {node.isCenter && <Crosshair aria-label="Focus" className="h-3 w-3 shrink-0" />}
-            <span className="truncate">{node.label}</span>
+            {node.isCenter && <Crosshair aria-label="Focus" className={uml ? "h-3 w-3 shrink-0" : "sr-only"} />}
+            <span className="diagram-node-label truncate">{node.label}</span>
           </span>
         </button>
         {node.rows.map((row, i) => <button key={i} type="button" disabled={!row.iri && !row.provenance}
           onClick={() => onSelect((row.iri ?? row.provenance)!)}
           title={row.text + (row.provenance ? ` · Inherited from ${row.provenance}` : "")}
-          className={cn("block h-[21px] w-full truncate border-t px-2.5 text-left text-xs enabled:hover:bg-muted",
+          className={cn("diagram-field block h-[21px] w-full truncate border-t px-2.5 text-left text-xs enabled:hover:bg-muted",
             row.provenance && "italic text-muted-foreground")}>
           {row.provenance && <span aria-label="Inherited">↳ </span>}{row.text}
         </button>)}
-        {node.foldLabel && <button className="h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
+        {node.foldLabel && <button className="diagram-fold block h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
           onClick={() => onFold(node.id)}>{node.foldLabel}</button>}
         <div className="diagram-node-actions absolute -top-7 right-0 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex">
           <div className="flex rounded border bg-background shadow-sm">

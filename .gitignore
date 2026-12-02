@@ -5,6 +5,7 @@ dist/
 coverage/
 infra/.env
 .next/
+.next-dev/
 next-env.d.ts
 infra/graphdb/license/*
 !infra/graphdb/license/.gitkeep

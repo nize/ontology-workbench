@@ -5,6 +5,7 @@
 **/node_modules
 **/dist
 **/.next
+**/.next-dev
 **/coverage
 **/.DS_Store
 **/.env

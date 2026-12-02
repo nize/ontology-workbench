@@ -135,10 +135,10 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
             <details className="border-t pt-2 text-xs">
               <summary className="cursor-pointer font-medium">Legend</summary>
               <dl className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
-                <dt className="text-center">⊙</dt><dd>Diagram focus</dd>
+                <dt className={options.uml ? "text-center" : "h-3 rounded-sm border-2 border-sky-600 bg-sky-100 dark:border-sky-400 dark:bg-sky-900"}>{options.uml && "⊙"}</dt><dd>Diagram focus</dd>
                 <dt className="h-3 rounded-sm border-2 border-sky-600" /><dd>Selected node</dd>
                 <dt className="h-3 rounded-sm border bg-card" /><dd>{t("class")}</dd>
-                <dt className="h-3 rounded-sm border border-violet-400" /><dd>{t("individual")}</dd>
+                <dt className={options.uml ? "h-3 rounded-sm border border-violet-400" : "h-3 rounded-[50%] border border-violet-600 bg-violet-50 dark:border-violet-400 dark:bg-violet-950"} /><dd>{t("individual")}</dd>
                 <dt className="text-center">▷</dt><dd>Superclass or type</dd>
                 <dt className="border-t border-dashed" /><dd>Inherited or instance link</dd>
                 <dt className="border-t-2 border-dotted border-amber-600" /><dd>Path through a hidden node</dd>
@@ -150,7 +150,7 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
       </div>
     </header>
     {error && <div role="alert" className="border-b px-3 py-1 text-xs text-destructive">{error}</div>}
-    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
+    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} uml={options.uml} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
       busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
     <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">

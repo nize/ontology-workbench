@@ -5,9 +5,9 @@ export type { LayoutPreferences } from './relationship-preferences'
 export { routeDiagramEdges } from './diagram-routing'
 
 export interface Point { x: number; y: number }
-export interface LayoutNode { id: string; width: number; height: number }
+export interface LayoutNode { id: string; width: number; height: number; shape?: 'rectangle' | 'ellipse' }
 export type LayoutBox = LayoutNode & Point
-export interface LayoutEdge { id: string; source: string; target: string; property?: string; kind?: string; label?: string }
+export interface LayoutEdge { id: string; source: string; target: string; property?: string; kind?: string; label?: string; cardinalityLabel?: string }
 
 type Connection = { source: string; target: string; label?: string }
 let engine: Promise<ELK> | undefined
@@ -37,19 +37,20 @@ async function loadEngine(): Promise<ELK> {
   return new Elk()
 }
 
-async function layered<T extends LayoutNode>(nodes: readonly T[], edges: readonly Connection[], direction: 'DOWN' | 'RIGHT') {
+async function layered<T extends LayoutNode>(nodes: readonly T[], edges: readonly Connection[], direction: 'DOWN' | 'RIGHT', compact: boolean) {
   engine ??= loadEngine().catch(error => { engine = undefined; throw error })
   // ELK uses one ID space for nodes and edges. Keep RDF identifiers outside it.
   const ids = new Map(nodes.map((node, index) => [node.id, `n${index}`]))
   const labelWidth = edges.reduce((width, e) => Math.max(width, (e.label?.length ?? 0) * 6), 0)
+  const horizontalGap = compact ? Math.min(110, Math.max(50, labelWidth)) : Math.min(200, Math.max(100, labelWidth + 32))
   const graph: ElkNode = {
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered', 'elk.direction': direction, 'elk.edgeRouting': 'POLYLINE',
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX', 'elk.randomSeed': '1',
       'elk.padding': '[top=0,left=0,bottom=0,right=0]',
-      'elk.spacing.nodeNode': '48', 'elk.spacing.componentComponent': '70',
-      'elk.layered.spacing.nodeNodeBetweenLayers': direction === 'RIGHT' ? String(Math.min(200, Math.max(100, labelWidth + 32))) : '74',
+      'elk.spacing.nodeNode': compact ? '24' : '48', 'elk.spacing.componentComponent': compact ? '40' : '70',
+      'elk.layered.spacing.nodeNodeBetweenLayers': direction === 'RIGHT' ? String(horizontalGap) : compact ? '58' : '74',
     },
     children: nodes.map((node) => ({ id: ids.get(node.id)!, width: node.width, height: node.height })),
     edges: edges.map((edge, index) => ({
@@ -97,7 +98,8 @@ function orderPeers(boxes: LayoutBox[], links: readonly Connection[]) {
 }
 
 /** Lay out vertical hierarchies first, then connect their bounding boxes horizontally. */
-export async function layoutDiagram(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {}): Promise<Record<string, Point>> {
+export async function layoutDiagram(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {},
+  style: 'graph' | 'uml' = 'uml'): Promise<Record<string, Point>> {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const adjacency = new Map(nodes.map((node) => [node.id, [] as string[]]))
   const vertical: Connection[] = [], horizontal: Connection[] = []
@@ -138,11 +140,11 @@ export async function layoutDiagram(nodes: readonly LayoutNode[], edges: readonl
     else between.push({ source: source.id, target: target.id, label: edge.label })
   }
   const components = await Promise.all(groups.map(async (group) => {
-    const boxes = group.nodes.length === 1 ? [{ ...group.nodes[0], x: 0, y: 0 }] : await layered(group.nodes, group.vertical, 'DOWN')
+    const boxes = group.nodes.length === 1 ? [{ ...group.nodes[0], x: 0, y: 0 }] : await layered(group.nodes, group.vertical, 'DOWN', style === 'graph')
     orderPeers(boxes, group.peers)
     return { id: group.id, width: Math.max(...boxes.map((b) => b.x + b.width)), height: Math.max(...boxes.map((b) => b.y + b.height)), boxes }
   }))
-  const origins = components.length > 1 ? await layered(components, between, 'RIGHT') : components.map((c) => ({ ...c, x: 0, y: 0 }))
+  const origins = components.length > 1 ? await layered(components, between, 'RIGHT', style === 'graph') : components.map((c) => ({ ...c, x: 0, y: 0 }))
   return Object.fromEntries(origins.flatMap((origin) => origin.boxes.map((box) =>
     [box.id, { x: origin.x + box.x, y: origin.y + box.y }]
   )))
