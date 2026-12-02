@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DEFAULT_LANGUAGE, pickByLanguage, type DiagramEdge, type DiagramEdgeKind, type DiagramResponse } from '@acme/shared';
+import { DEFAULT_LANGUAGE, pickByLanguage, type DiagramEdge, type DiagramEdgeKind, type DiagramResponse, type OverviewMethod } from '@acme/shared';
 
 import { EXPLICIT_STATEMENTS } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
 import { DiagramService } from './diagram.service.js';
 import { diagramId } from './diagram-id.js';
+import { selectOverviewClasses, selectOverviewRelations, type Relation } from './overview-ranking.js';
 
 const PREFIXES = `
   PREFIX owl: <http://www.w3.org/2002/07/owl#>
@@ -13,46 +14,6 @@ const PREFIXES = `
   PREFIX skos: <http://www.w3.org/2004/02/skos/core#>`;
 const NODE_LIMIT = 12;
 const EDGE_LIMIT = 40;
-
-interface Relation {
-  source: string;
-  target: string;
-  property: string;
-  kind: DiagramEdgeKind;
-  cardinality?: number;
-}
-
-const compareIri = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-
-// Shortest distance from any root handles multiple inheritance. Classes in
-// rootless cycles still compete on degree and receive no hierarchy bonus.
-export function rankClasses(classes: Iterable<string>, relations: Relation[]): string[] {
-  const iris = new Set(classes);
-  const degree = new Map<string, number>();
-  const children = new Map<string, Set<string>>();
-  const hasParent = new Set<string>();
-  for (const { source, target, kind } of relations) {
-    degree.set(source, (degree.get(source) ?? 0) + 1);
-    if (source !== target) degree.set(target, (degree.get(target) ?? 0) + 1);
-    if (kind === 'subClassOf' && source !== target && iris.has(target)) {
-      hasParent.add(source);
-      if (!children.has(target)) children.set(target, new Set());
-      children.get(target)!.add(source);
-    }
-  }
-  const queue = [...iris].filter(iri => !hasParent.has(iri));
-  const depth = new Map(queue.map(iri => [iri, 0]));
-  for (let i = 0; i < queue.length; i++) {
-    for (const child of children.get(queue[i]) ?? []) {
-      if (!depth.has(child)) {
-        depth.set(child, depth.get(queue[i])! + 1);
-        queue.push(child);
-      }
-    }
-  }
-  const score = (iri: string) => Math.log2(1 + (degree.get(iri) ?? 0)) + 2 / (1 + (depth.get(iri) ?? Infinity));
-  return [...iris].sort((a, b) => score(b) - score(a) || compareIri(a, b));
-}
 
 function fragment(iri: string) {
   return iri.split(/[#/:]/).pop() || iri;
@@ -65,7 +26,7 @@ export class OverviewService {
     @Inject(DiagramService) private readonly diagrams: DiagramService,
   ) {}
 
-  async getOverview(workspace?: string, lang = DEFAULT_LANGUAGE): Promise<DiagramResponse> {
+  async getOverview(workspace?: string, lang = DEFAULT_LANGUAGE, method: OverviewMethod = 'hubs'): Promise<DiagramResponse> {
     const scope = (pattern: string) => workspace ? `GRAPH {{workspace}} { ${pattern} }` : pattern;
     const select = (fields: string, pattern: string) =>
       this.store.select(`${PREFIXES} SELECT DISTINCT ${fields} WHERE { ${scope(pattern)} }`, {}, workspace, EXPLICIT_STATEMENTS);
@@ -105,14 +66,10 @@ export class OverviewService {
     const endpoints = (r: Relation) => JSON.stringify([r.source, r.property, r.target]);
     const restricted = new Set(candidates.filter(r => r.kind !== 'subClassOf' && r.kind !== 'domainRange').map(endpoints));
     const relations = candidates.filter(r => r.kind !== 'domainRange' || !restricted.has(endpoints(r)));
-    const ranked = rankClasses(iris, relations).slice(0, NODE_LIMIT);
+    const ranked = selectOverviewClasses(iris, relations, method, NODE_LIMIT);
     const ids = new Map(ranked.map(iri => [iri, diagramId(['node', iri])]));
     const included = relations.filter(r => ids.has(r.source) && ids.has(r.target));
-    // Keep the hierarchy readable when a dense overview reaches the edge budget.
-    included.sort((a, b) => Number(b.kind === 'subClassOf') - Number(a.kind === 'subClassOf')
-      || compareIri(a.source, b.source) || compareIri(a.target, b.target)
-      || compareIri(a.property, b.property) || compareIri(a.kind, b.kind) || (a.cardinality ?? 0) - (b.cardinality ?? 0));
-    const edges: DiagramEdge[] = included.slice(0, EDGE_LIMIT).map(r => ({
+    const edges: DiagramEdge[] = selectOverviewRelations(ranked, included, method, EDGE_LIMIT).map(r => ({
       ...r, id: diagramId(['edge', r.source, r.property, r.target, r.kind, r.cardinality ?? '']),
       source: ids.get(r.source)!, target: ids.get(r.target)!,
       label: r.kind === 'subClassOf' ? 'subclass of' : label(r.property),
@@ -120,6 +77,6 @@ export class OverviewService {
     const nodes = await this.diagrams.enrichNodes(ranked.map(iri => ({
       iri, id: ids.get(iri)!, label: label(iri), kind: 'class', isCenter: false,
     })), workspace, lang);
-    return { center: '', radius: 0, nodes, edges, truncated: iris.size > NODE_LIMIT || included.length > EDGE_LIMIT };
+    return { center: '', radius: 0, overviewMethod: method, nodes, edges, truncated: iris.size > nodes.length || included.length > edges.length };
   }
 }

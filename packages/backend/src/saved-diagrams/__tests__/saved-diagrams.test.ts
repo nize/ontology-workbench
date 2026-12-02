@@ -47,6 +47,19 @@ describe('SavedDiagramsService', () => {
       .rejects.toBeInstanceOf(BadRequestException);
     expect(await diagrams.load(name)).toEqual(state);
   });
+
+  it('retains the overview method with saved geometry and accepts overviews from before method selection', async () => {
+    const diagrams = new SavedDiagramsService(new OxigraphLocalRepository());
+    const legacy = { ...state, graph: { ...state.graph, center: '', radius: 0 } };
+    const pitch = { ...legacy, graph: { ...legacy.graph, overviewMethod: 'pitch' } };
+    await diagrams.save(legacy, 'legacy');
+    await diagrams.save(pitch, 'pitch');
+    expect(await diagrams.load('legacy')).toEqual(legacy);
+    expect(await diagrams.load('pitch')).toEqual(pitch);
+    await expect(diagrams.save({ ...legacy, graph: { ...legacy.graph, overviewMethod: 'bogus' } }, 'pitch'))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(await diagrams.load('pitch')).toEqual(pitch);
+  });
 });
 
 describe('diagram repositories', () => {

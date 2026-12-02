@@ -1,4 +1,4 @@
-import type { SavedDiagram } from '@acme/shared';
+import { isOverviewMethod, type SavedDiagram } from '@acme/shared';
 
 export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const restrictionKinds = ['some', 'all', 'hasValue', 'min', 'max', 'exact', 'domainRange'];
@@ -33,6 +33,7 @@ function attribute(value: unknown): boolean {
 
 function graph(value: unknown): boolean {
   if (!record(value) || typeof value.center !== 'string' || typeof value.truncated !== 'boolean'
+    || (value.overviewMethod !== undefined && !isOverviewMethod(value.overviewMethod))
     || typeof value.radius !== 'number' || ![0, 1, 2].includes(value.radius)
     || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false;
   const nodeIds = new Set<string>();

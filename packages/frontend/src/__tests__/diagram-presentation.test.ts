@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { DiagramEdge, DiagramNode, DiagramResponse } from "@acme/shared"
-import { mergeNeighborhood, multiplicity, presentDiagram } from "../lib/diagram-presentation"
+import { keyRelationships, mergeNeighborhood, multiplicity, presentDiagram } from "../lib/diagram-presentation"
 
 const node = (id: string, extra?: Partial<DiagramNode>): DiagramNode =>
   ({ id, iri: `urn:${id}`, label: id, isCenter: false, kind: "class", ...extra })
@@ -67,5 +67,24 @@ describe("diagram editing", () => {
     expect(compact.nodes[0].width).toBeLessThan(present(data).nodes.find(n => n.id === "whole")!.width)
     expect(view(["whole"]).nodes[0].rows.map(r => r.text)).toEqual(["Own", "Shared"])
     expect(compact.edges[0]).toMatchObject({ label: "isPartOf", cardinalityLabel: "[1..*]" })
+    const pitch = (open: boolean) => presentDiagram({ ...data, center: "", overviewMethod: "pitch" }, new Set(),
+      new Set(open ? ["whole"] : []), { cardinalities: true, uml: false }, new Set()).nodes[0]
+    expect(pitch(false)).toMatchObject({ rows: [], foldLabel: "2 fields" })
+    expect(pitch(true).rows).toEqual(view(["whole"]).nodes[0].rows)
+  })
+
+  it("reads key relationships in their declared direction and uses only visible declarations", () => {
+    const data: DiagramResponse = { ...graph, nodes: ["loan", "amount", "bond", "issuer", "unit"].map(id => node(id)), edges: [
+      edge("loan", "amount", "principal", "some"), edge("amount", "unit", "currency", "some"),
+      edge("bond", "issuer", "issued by", "some"),
+    ] }
+    const view = presentDiagram(data, new Set(), new Set(), { cardinalities: true, uml: false }, new Set())
+    const derived = { ...view.edges[0], id: "via", kind: "derived" }
+    const inherited = { ...view.edges[1], id: "inherited", inheritedFrom: "urn:parent" }
+    const examples = keyRelationships(view.nodes, [derived, inherited, ...view.edges])
+    expect(examples.map(({ source, edge, target }) => [source.label, edge.label, target.label])).toEqual([
+      ["loan", "principal", "amount"], ["bond", "issued by", "issuer"], ["amount", "currency", "unit"],
+    ])
+    expect(keyRelationships(view.nodes.filter(n => n.id === "loan"), view.edges)).toEqual([])
   })
 })

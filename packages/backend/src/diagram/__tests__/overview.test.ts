@@ -5,7 +5,9 @@ import { EntitiesService } from '../../entities/entities.service.js';
 import { GraphStoreService } from '../../sparql/graphStore.service.js';
 import { OxigraphLocalRepository } from '../../sparql/oxigraphLocalRepository.js';
 import { DiagramService } from '../diagram.service.js';
-import { OverviewService, rankClasses } from '../overview.service.js';
+import { OverviewService } from '../overview.service.js';
+import { OverviewController } from '../overview.controller.js';
+import { rankClasses, selectOverviewClasses, selectOverviewRelations, type Relation } from '../overview-ranking.js';
 
 const workspace = 'urn:workspace:overview';
 const prefixes = `
@@ -69,5 +71,73 @@ describe('ontology overview', () => {
     const ids = new Set(graph.nodes.map(n => n.id));
     expect(graph.edges.every(e => ids.has(e.source) && ids.has(e.target))).toBe(true);
     expect(graph.edges.some(e => e.kind === 'subClassOf')).toBe(true);
+  });
+
+  it('uses the requested method and workspace, preserves directed declarations and accepts older clients', async () => {
+    const { overview } = services(`
+      :Loan a owl:Class ; rdfs:label "Lån"@sv .
+      :Amount a owl:Class . :Currency a owl:Class .
+      :principal rdfs:domain :Loan ; rdfs:range :Amount .
+      :denomination rdfs:domain :Amount ; rdfs:range :Currency .`);
+    const api = new OverviewController(overview);
+    for (const method of ['pitch', 'pagerank', 'hubs'] as const) {
+      const graph = await api.getOverview(workspace, 'sv', method);
+      expect(graph.overviewMethod).toBe(method);
+      expect(graph.nodes).toHaveLength(3);
+      const labels = new Map(graph.nodes.map(n => [n.id, n.label]));
+      expect(graph.edges.map(e => [labels.get(e.source), e.label, labels.get(e.target)])).toContainEqual(['Lån', 'principal', 'Amount']);
+      expect((await api.getOverview('urn:workspace:empty', 'en', method)).nodes).toEqual([]);
+    }
+    expect((await api.getOverview(workspace)).overviewMethod).toBe('hubs');
+    expect(() => api.getOverview(workspace, 'en', 'other')).toThrow('Unknown overview method');
+  });
+});
+
+const link = (source: string, target: string, property = 'related'): Relation => ({ source, target, property, kind: 'domainRange' });
+
+describe('overview selection', () => {
+  it('ranks influential classes by distinct class neighbors, including cyclic and isolated graphs', () => {
+    const classes = new Set(['hub', 'a', 'b', 'c', 'd', 'x', 'y', 'isolate']);
+    const rings = [link('a', 'hub'), link('b', 'hub'), link('hub', 'c'), link('hub', 'd'), link('c', 'd'), link('x', 'y')];
+    const noisy = [...rings, ...Array.from({ length: 60 }, (_, i) => link('x', 'y', 'p' + i)), link('x', 'x'), link('x', 'non-class')];
+    const result = selectOverviewClasses(classes, rings, 'pagerank', classes.size);
+    expect(result[0]).toBe('hub');
+    expect(result.at(-1)).toBe('isolate');
+    expect(selectOverviewClasses(new Set([...classes].reverse()), noisy.reverse(), 'pagerank', classes.size)).toEqual(result);
+    expect(selectOverviewClasses(classes, noisy, 'hubs', 1)).toEqual(['x']);
+    expect(selectOverviewClasses(new Set(['b', 'a']), [], 'pagerank', 2)).toEqual(['a', 'b']);
+    const path = [link('one', 'z'), link('z', 'a'), link('a', 'y'), link('y', 'two')];
+    const alongPath = selectOverviewClasses(new Set(['one', 'z', 'a', 'y', 'two']), path, 'pagerank', 5);
+    // Both have degree two. Their neighbors distribute different amounts of rank to them.
+    expect(alongPath.indexOf('z')).toBeLessThan(alongPath.indexOf('a'));
+  });
+
+  it('spends places on the actual connector between two representative classes', () => {
+    const relations = [...Array.from({ length: 5 }, (_, i) => link('a:Hub', 'a:Leaf' + i, 'a:p' + i)),
+      ...Array.from({ length: 5 }, (_, i) => link('b:Hub', 'b:Leaf' + i, 'b:q' + i)),
+      link('a:Hub', 'a:Connector'), link('a:Connector', 'b:Hub')];
+    const classes = new Set(relations.flatMap(r => [r.source, r.target]));
+    const selected = selectOverviewClasses(classes, relations, 'pitch', 3);
+    expect(selected).toEqual(['a:Hub', 'a:Connector', 'b:Hub']);
+    expect(selectOverviewClasses(new Set([...classes].reverse()), [...relations].reverse(), 'pitch', 3)).toEqual(selected);
+    expect(selectOverviewClasses(classes, relations, 'pitch', 2)).toHaveLength(2);
+    const visible = relations.filter(r => selected.includes(r.source) && selected.includes(r.target));
+    const crowded = [...visible, ...Array.from({ length: 20 }, (_, i) => link('a:Hub', 'a:Connector', 'p' + i)),
+      link('b:Hub', 'b:Hub')];
+    const edges = selectOverviewRelations(selected, crowded, 'pitch', 2);
+    expect(edges.map(r => [r.source, r.target])).toEqual([['a:Hub', 'a:Connector'], ['a:Connector', 'b:Hub']]);
+    expect(edges.every(r => crowded.includes(r))).toBe(true);
+  });
+
+  it('keeps disconnected topics separate and handles classes without usable paths', () => {
+    const relations = [link('a:Class', 'a:Member'), link('b:Class', 'b:Member'), link('z:Self', 'z:Self')];
+    const classes = new Set([...relations.flatMap(r => [r.source, r.target]), 'i:Isolate']);
+    const selected = selectOverviewClasses(classes, relations, 'pitch', 6);
+    expect(new Set(selected)).toEqual(classes);
+    expect(selectOverviewRelations(selected, [...relations], 'pitch', 40)).toEqual(expect.arrayContaining(relations));
+    const short = selectOverviewClasses(classes, relations, 'pitch', 3);
+    expect(short).toEqual(expect.arrayContaining(['a:Class', 'b:Class']));
+    expect(selectOverviewClasses(new Set(), relations, 'pitch', 12)).toEqual([]);
+    expect(selectOverviewClasses(new Set(['b', 'a']), [], 'pitch', 1)).toEqual(['a']);
   });
 });

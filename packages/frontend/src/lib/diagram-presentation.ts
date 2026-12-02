@@ -49,16 +49,42 @@ export interface CanvasEdge {
   inheritedFrom?: string
 }
 
+/** Prefer distinct endpoints and predicates. The graph's selection order breaks ties. */
+export function keyRelationships(nodes: CanvasNode[], edges: CanvasEdge[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const candidates = edges.flatMap(edge => {
+    const source = byId.get(edge.source), target = byId.get(edge.target)
+    if (!source || !target || edge.inheritedFrom || edge.kind === "derived") return []
+    return [{ edge, source, target }]
+  })
+  const examples: typeof candidates = []
+  const seen = new Set<string>(), predicates = new Set<string>()
+  while (examples.length < 3 && candidates.length) {
+    let best = 0, highestScore = -1
+    for (const [i, { edge, source, target }] of candidates.entries()) {
+      const newEnds = Number(!seen.has(source.id)) + Number(target.id !== source.id && !seen.has(target.id))
+      const score = 4 * newEnds + 2 * Number(!predicates.has(edge.property ?? edge.label)) + Number(edge.kind !== "subClassOf")
+      if (score > highestScore) { highestScore = score; best = i }
+    }
+    const [example] = candidates.splice(best, 1)
+    examples.push(example)
+    seen.add(example.source.id)
+    seen.add(example.target.id)
+    predicates.add(example.edge.property ?? example.edge.label)
+  }
+  return examples
+}
+
 function attributeRow(a: DiagramAttribute, options: ViewOptions): Member {
   const count = options.cardinalities ? multiplicity(a) : ""
   return { text: a.label + (a.value ? `: ${a.value}` : "") + (count ? ` [${count}]` : ""),
     iri: a.targetIri, provenance: a.inheritedFrom }
 }
 
-function graphNode(node: DiagramNode, attributes: Member[], open: boolean): CanvasNode {
-  // Keep the label prominent. When a superclass is absent, give its fields
-  // an inline preview. The disclosure exposes the full set of declarations.
-  const preview = attributes.filter(row => row.provenance).slice(0, 2)
+function graphNode(node: DiagramNode, attributes: Member[], open: boolean, previewInherited: boolean): CanvasNode {
+  // Neighborhoods preview fields from absent superclasses. The pitch opens
+  // with fields folded to give concept names and connecting arrows more room.
+  const preview = previewInherited ? attributes.filter(row => row.provenance).slice(0, 2) : []
   const rows = open ? attributes : preview
   const extra = attributes.length - preview.length
   const foldLabel = extra === 0 ? undefined : open ? "Show fewer" :
@@ -119,7 +145,7 @@ export function presentDiagram(
     const open = unfolded.has(node.id)
     const attributes = (node.attributes ?? []).map(a => attributeRow(a, options))
     if (!options.uml) {
-      nodes.push(graphNode(node, attributes, open))
+      nodes.push(graphNode(node, attributes, open, graph.overviewMethod !== "pitch"))
       continue
     }
     const allRows = open ? attributes : [...grouped, ...attributes]

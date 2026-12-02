@@ -28,6 +28,7 @@ Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `
 
 - `GET /languages?workspace=` — language tags used on `rdfs:label`, `skos:prefLabel`, `skos:altLabel`, `rdfs:comment` and `skos:definition`, most used first, as `{ default, languages: [{ tag, count }] }`. Always includes `en`.
 - `GET /entities/:iri?workspace=`
+- `GET /diagram/overview?method=pitch&workspace=&lang=` returns up to 12 named classes and 40 declared links. The method is one of `pitch`, `pagerank`, or `hubs`. The UI opens with `pitch`. Requests that omit `method` retain the original `hubs` ranking. The response records the choice in `overviewMethod`.
 - `GET /diagrams?workspace=` lists saved diagram names in the workspace.
 - `GET /diagrams/by-name?name=&workspace=` loads a versioned diagram snapshot and returns 404 for an unknown name.
 - `PUT /diagrams/by-name?name=&workspace=` accepts a `SavedDiagram` JSON snapshot and returns `{ name }`. Saving the same name replaces that workspace's snapshot atomically. Names are case-sensitive, trimmed and limited to 128 characters. The request size limit is 8 MiB.

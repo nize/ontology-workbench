@@ -1,3 +1,5 @@
+import type { OverviewMethod } from './overview.js';
+
 export interface TypeTreeNode {
   iri: string;
   label: string;
@@ -146,9 +148,12 @@ export interface DiagramResponse {
   nodes: DiagramNode[];
   edges: DiagramEdge[];
   truncated: boolean;
+  /** Present on generated overviews. Snapshots created before method selection used hubs. */
+  overviewMethod?: OverviewMethod;
 }
 
 export * from './language.js';
+export * from './overview.js';
 export type { SavedDiagram } from './saved-diagram.js';
 
 /** A language tag that occurs on labels or definitions in a workspace. */

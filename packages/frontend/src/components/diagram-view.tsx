@@ -4,7 +4,7 @@ import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
 import { EyeOff, Network, Settings2 } from "lucide-react"
-import type { DiagramNode, DiagramResponse, SavedDiagram } from "@acme/shared"
+import { isOverviewMethod, type DiagramNode, type DiagramResponse, type OverviewMethod, type SavedDiagram } from "@acme/shared"
 
 import { useVocabulary } from "@/hooks/use-vocabulary"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
@@ -16,6 +16,7 @@ import { mergeNeighborhood, presentDiagram, type ViewOptions } from "@/lib/diagr
 import { RelationshipPreferences, useRelationshipPreferences } from "./relationship-preferences"
 import { DiagramCanvas, type CanvasHandle } from "./diagram-canvas"
 import { DiagramLibrary } from "./diagram-library"
+import { OverviewHighlights, OverviewMethodPicker, overviewMethods } from "./overview-controls"
 
 export function DiagramView({ workspace }: { workspace?: string }) {
   const params = useSearchParams()
@@ -23,13 +24,16 @@ export function DiagramView({ workspace }: { workspace?: string }) {
   const iri = readCenter(params) ?? ""
   const name = iri ? undefined : params.get("drawing") || undefined
   const radius = readRadius(params)
+  const requestedMethod = params.get("method")
+  const method = isOverviewMethod(requestedMethod) ? requestedMethod : "pitch"
+  const liveOverview = !iri && !name
   const lang = usePreferredLanguage()
   const client = useQueryClient()
   const [openError, setOpenError] = React.useState("")
   const [reload, bumpReload] = React.useReducer(n => n + 1, 0)
-  const overviewParams = new URLSearchParams({ lang })
+  const overviewParams = new URLSearchParams({ lang, method })
   if (workspace) overviewParams.set("workspace", workspace)
-  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, workspace, lang) : ["overview", workspace, lang],
+  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, workspace, lang) : ["overview", workspace, lang, method],
     queryFn: () => iri ? fetchDiagram(iri, radius, workspace, lang) :
       apiGetJson<DiagramResponse>(`/diagram/overview?${overviewParams}`, { telemetryKey: "diagram.overview" }), enabled: !name, staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
   const stored = useQuery({ queryKey: ["saved-diagram", workspace, name],
@@ -46,12 +50,14 @@ export function DiagramView({ workspace }: { workspace?: string }) {
       else go({ drawing: n, center: null, entity: null, overview: null, radius: null, details: "off" })
     } catch { setOpenError(`Could not open “${n}”. Please retry.`) }
   }
-  const overview = () => go({ overview: "1", center: null, entity: null, drawing: null, radius: null, details: "off" })
+  const showOverview = (next: OverviewMethod) => go({ overview: "1", method: next, center: null, entity: null, drawing: null, radius: null, details: "off" })
+  const overview = () => showOverview(name && graph && !graph.center ? graph.overviewMethod ?? "hubs" : method)
+  const picker = liveOverview ? <OverviewMethodPicker method={method} onChange={showOverview} /> : null
   if (!graph) {
     const query = name ? stored : model
     return <section className="flex h-full flex-col rounded-md border">
       <header className="flex items-center justify-end gap-2 border-b px-3 py-2">
-        <button className="diagram-menu-trigger" onClick={overview}><Network /> Overview</button>
+        {picker ?? <button className="diagram-menu-trigger" onClick={overview}><Network /> Overview</button>}
         <DiagramLibrary workspace={workspace} onOpen={open} />
       </header>
       {openError && <p role="alert">{openError}</p>}
@@ -60,9 +66,9 @@ export function DiagramView({ workspace }: { workspace?: string }) {
       </div>
     </section>
   }
-  return <><DiagramEditor key={JSON.stringify([workspace, iri, radius, name, lang, reload])}
+  return <><DiagramEditor key={JSON.stringify([workspace, iri, radius, name, lang, reload, liveOverview ? method : null])}
     initial={graph} saved={name ? stored.data : undefined} name={name} workspace={workspace} lang={lang}
-    selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview}
+    selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview} methodPicker={picker}
     select={entity => go({ entity, details: "on", ...(iri ? { center: iri } : name ? {} : { overview: "1" }) })}
     focus={entity => go({ center: entity, entity, pane: "diagram", details: "on", drawing: null, overview: null })}
     radius={r => go({ center: graph.center, entity: graph.center, radius: String(r), drawing: null, overview: null })} />
@@ -71,9 +77,10 @@ export function DiagramView({ workspace }: { workspace?: string }) {
 
 interface EditorProps {
   initial: DiagramResponse; saved?: SavedDiagram; name?: string; workspace?: string; lang: string; selected?: string
+  methodPicker: React.ReactNode
   open(name: string): void; overview(): void; select(iri: string): void; focus(iri: string): void; radius(r: number): void
 }
-function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, overview, select, focus, radius }: EditorProps) {
+function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, overview, methodPicker, select, focus, radius }: EditorProps) {
   const { t } = useVocabulary()
   const [graph, setGraph] = React.useState(initial)
   const [hidden, setHidden] = React.useState(() => new Set(saved?.hiddenIds))
@@ -116,9 +123,11 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
     <header className="z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card px-3 py-2">
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold" title={name || centerLabel}>{name || centerLabel || "Ontology overview"}</h1>
-        <p className="text-[11px] text-muted-foreground">{visible.nodes.length} nodes · {visible.edges.length} relationships</p>
+        <p className="text-[11px] text-muted-foreground">{visible.nodes.length} nodes · {visible.edges.length} relationships
+          {name && !graph.center && ` · ${overviewMethods[graph.overviewMethod ?? "hubs"].label}`}</p>
       </div>
       <div className="flex flex-wrap items-center gap-1">
+        {methodPicker}
         {(graph.center || name) && <button className="diagram-menu-trigger" onClick={overview}><Network /> Overview</button>}
         <details className="relative" name="diagram-toolbar">
           <summary className="diagram-menu-trigger"><Settings2 /> View</summary>
@@ -149,12 +158,14 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
         <DiagramLibrary workspace={workspace} name={name} snapshot={snapshot} onOpen={open} />
       </div>
     </header>
+    {graph.overviewMethod === "pitch" && <OverviewHighlights {...visible} select={select} />}
     {error && <div role="alert" className="border-b px-3 py-1 text-xs text-destructive">{error}</div>}
     <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} uml={options.uml} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
       busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
     <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-      <span>{!graph.center ? "Overview ranks classes by connectivity and hierarchy depth."
+      <span>{!graph.center && !graph.nodes.length ? "This workspace contains no named classes."
+        : !graph.center ? overviewMethods[graph.overviewMethod ?? "hubs"].description
         : graph.truncated ? "Neighborhood limited. Expand individual nodes to explore further." :
           !graph.edges.length ? "No relationships found for this entity." : "Select a node for details. Drag to move it."}</span>
       {hidden.size > 0 && <details className="relative ml-auto">

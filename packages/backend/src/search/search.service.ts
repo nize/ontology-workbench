@@ -14,6 +14,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import type { SparqlBinding } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
+import { namespaceOf } from '../sparql/iri.js';
 import { DEFAULT_LANGUAGE, normalizeLanguage, pickByLanguage } from '@acme/shared';
 
 const CLASS_TYPES = [
@@ -490,22 +491,12 @@ export class SearchService {
       label,
       aliases,
       comment,
-      namespace: this.namespaceOf(builder.iri),
+      namespace: namespaceOf(builder.iri),
       definedBy: Array.from(builder.definedBy).sort(),
       propertyKind: builder.type === 'property' ? propertyKind : undefined,
       instanceOf: instanceOf.sort(),
       deprecated: builder.deprecated
     } satisfies SearchDocument;
-  }
-
-  /** The IRI up to and including its last `#` or `/` (an IRI ending in one is its own namespace). */
-  private namespaceOf(iri: string): string {
-    const cut = Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/'));
-    if (cut >= 0) {
-      return iri.slice(0, cut + 1);
-    }
-    const colon = iri.lastIndexOf(':');
-    return colon >= 0 ? iri.slice(0, colon + 1) : iri;
   }
 
   /** A readable tail for IRIs that have no label of their own, e.g. module IRIs ending in `/`. */
