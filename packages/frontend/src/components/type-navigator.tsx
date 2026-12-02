@@ -19,12 +19,11 @@ import {
 import { useFilteredTypeTree, useTypeTree } from "@/hooks/use-type-tree"
 import { useDebounce } from "@/hooks/use-debounce"
 import { flattenFilteredTree } from "@/lib/type-tree-filter"
-import { diagramQueryKey, fetchDiagram } from "@/hooks/use-diagram"
-import { entityQueryKey, fetchEntity } from "@/hooks/use-entity"
+import { entityQueryKey, fetchEntity, ENTITY_QUERY_STALE_TIME_MS } from "@/hooks/use-entity"
 import { useIndividuals } from "@/hooks/use-individuals"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 import { useVocabulary } from "@/hooks/use-vocabulary"
-import { readRadius, updateUrlParams } from "@/lib/url-state"
+import { updateUrlParams } from "@/lib/url-state"
 
 // Individuals listed under an expanded class, a page at a time.
 const TREE_INDIVIDUALS_PAGE_SIZE = 20
@@ -56,7 +55,6 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const queryClient = useQueryClient()
-  const radius = readRadius(searchParams)
   const [filter, setFilter] = React.useState("")
   const [expandedNodes, setExpandedNodes] = React.useState<Set<string>>(new Set())
   
@@ -127,8 +125,10 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
     }
     if (!rootNodes) return { rows, individualClasses: [] as string[] }
 
+    const ancestors = new Set<string>()
     const traverse = (nodes: TypeTreeNode[], depth: number) => {
       for (const node of nodes) {
+        if (ancestors.has(node.iri)) continue
         const isExpanded = expandedNodes.has(node.iri)
         const loaded = loadedChildren[node.iri]
         const children = loaded || node.children || []
@@ -140,7 +140,9 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
 
         // Subclasses first...
         if (children.length > 0) {
+          ancestors.add(node.iri)
           traverse(children, depth + 1)
+          ancestors.delete(node.iri)
         } else if (node.hasChildren && !areChildrenLoaded) {
           rows.push({ rowKind: "loading", key: `${node.iri}|children`, depth: depth + 1 })
         }
@@ -181,11 +183,8 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
   const handleNodeHover = (iri: string) => {
     queryClient.prefetchQuery({
       queryKey: entityQueryKey(iri, workspace, lang),
-      queryFn: () => fetchEntity(iri, workspace, lang)
-    })
-    queryClient.prefetchQuery({
-      queryKey: diagramQueryKey(iri, radius, workspace, lang),
-      queryFn: () => fetchDiagram(iri, radius, workspace, lang)
+      queryFn: () => fetchEntity(iri, workspace, lang),
+      staleTime: ENTITY_QUERY_STALE_TIME_MS
     })
   }
 

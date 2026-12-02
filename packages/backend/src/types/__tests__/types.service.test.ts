@@ -174,6 +174,19 @@ describe('TypesService', () => {
     });
   });
 
+  it('ignores reflexive subclass links while keeping real children and roots', async () => {
+    module = await createTestingModule(`
+      <${THING_IRI}> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <${THING_IRI}> .
+    `);
+    service = module.get(TypesService);
+
+    const roots = await service.getTypeTree(undefined, 1, WORKSPACE_IRI);
+    expect(roots.map((node) => node.iri)).toContain(THING_IRI);
+    const children = await service.getTypeTree(THING_IRI, 1, WORKSPACE_IRI);
+    expect(children.map((node) => node.iri)).toContain(ACCOUNT_IRI);
+    expect(children.map((node) => node.iri)).not.toContain(THING_IRI);
+  });
+
   describe('with a minimal tree', () => {
     const SIMPLE_ROOT = 'http://acme.example/ontology#SimpleRoot';
     const SIMPLE_CHILD = 'http://acme.example/ontology#SimpleChild';

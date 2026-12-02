@@ -13,8 +13,8 @@ import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { apiGetJson } from "@/lib/api"
-import { diagramQueryKey, fetchDiagram } from "@/hooks/use-diagram"
-import { entityQueryKey, fetchEntity } from "@/hooks/use-entity"
+import { diagramQueryKey, fetchDiagram, DIAGRAM_QUERY_STALE_TIME_MS } from "@/hooks/use-diagram"
+import { entityQueryKey, fetchEntity, ENTITY_QUERY_STALE_TIME_MS } from "@/hooks/use-entity"
 import { readPane, readRadius, readWorkspace, updateUrlParams } from "@/lib/url-state"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 
@@ -110,11 +110,13 @@ export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttribu
     const handlePrefetch = (hit: SearchHit) => {
       queryClient.prefetchQuery({
         queryKey: entityQueryKey(hit.iri, workspace, lang),
-        queryFn: () => fetchEntity(hit.iri, workspace, lang)
+        queryFn: () => fetchEntity(hit.iri, workspace, lang),
+        staleTime: ENTITY_QUERY_STALE_TIME_MS
       })
       queryClient.prefetchQuery({
         queryKey: diagramQueryKey(hit.iri, radius, workspace, lang),
-        queryFn: () => fetchDiagram(hit.iri, radius, workspace, lang)
+        queryFn: () => fetchDiagram(hit.iri, radius, workspace, lang),
+        staleTime: DIAGRAM_QUERY_STALE_TIME_MS
       })
     }
 

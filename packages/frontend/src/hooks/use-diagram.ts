@@ -4,6 +4,8 @@ import { DiagramResponse } from "@acme/shared"
 import { apiGetJson } from "@/lib/api"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 
+export const DIAGRAM_QUERY_STALE_TIME_MS = 5 * 60 * 1000
+
 export function diagramQueryKey(center: string, radius: number, workspace?: string, lang?: string) {
   return ["diagram", center, radius, workspace, lang] as const
 }
@@ -29,6 +31,7 @@ export function useDiagram(center: string, radius: number, workspace?: string) {
   return useQuery({
     queryKey: diagramQueryKey(center, radius, workspace, lang),
     queryFn: () => fetchDiagram(center, radius, workspace, lang),
+    staleTime: DIAGRAM_QUERY_STALE_TIME_MS,
     enabled: !!center
   })
 }
