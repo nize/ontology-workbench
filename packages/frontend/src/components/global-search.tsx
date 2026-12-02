@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { apiGetJson } from "@/lib/api"
 import { diagramQueryKey, fetchDiagram } from "@/hooks/use-diagram"
 import { entityQueryKey, fetchEntity } from "@/hooks/use-entity"
-import { readRadius, readWorkspace, updateUrlParams } from "@/lib/url-state"
+import { readPane, readRadius, readWorkspace, updateUrlParams } from "@/lib/url-state"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 
 async function fetchSearchResults(query: string, workspace?: string, lang?: string): Promise<SearchResponse> {
@@ -41,10 +41,11 @@ const TypeIcon = ({ type }: { type: EntityType }) => {
   }
 }
 
-export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => {
+export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttributes<HTMLDivElement> & { diagramHref: string }>(
+  ({ className, diagramHref, ...props }, ref) => {
     const router = useRouter()
     const searchParams = useSearchParams()
+    const advancedOpen = readPane(searchParams) === "search"
     const queryClient = useQueryClient()
     const workspace = readWorkspace(searchParams)
     const lang = usePreferredLanguage()
@@ -192,8 +193,16 @@ export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttribu
               variant="ghost"
               size="icon"
               className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              onClick={openAdvancedSearch}
-              title="Advanced search with filters"
+              onClick={() => {
+                if (advancedOpen) {
+                  setIsOpen(false)
+                  router.push(diagramHref)
+                } else {
+                  openAdvancedSearch()
+                }
+              }}
+              aria-pressed={advancedOpen}
+              title={advancedOpen ? "Close advanced search" : "Advanced search with filters"}
               aria-label="Advanced search with filters"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />

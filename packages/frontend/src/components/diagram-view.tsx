@@ -450,14 +450,14 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
 
     const layoutName = edges.length + derivedEdges.length === 0 ? "grid" : "cose"
 
-    const layout = cy.layout({
+    const layoutOptions = {
       name: layoutName,
-      animate: true,
+      // Animate final positions so CoSE cannot queue simulation frames past unmount.
+      animate: layoutName === "cose" ? "end" : true,
       animationDuration: 500,
       fit: false,
       padding: 50,
       // cose options
-      // @ts-ignore
       componentSpacing: 100,
       nodeOverlap: 20,
       refresh: 20,
@@ -471,13 +471,19 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
       initialTemp: 200,
       coolingFactor: 0.95,
       minTemp: 1.0
-    })
+    }
+    const layout = cy.layout(layoutOptions)
 
-    layout.on("layoutstop", () => {
+    const onLayoutStop = () => {
       // Prevent tiny graphs from being aggressively zoomed in.
       normalizeViewport()
-    })
+    }
+    layout.on("layoutstop", onLayoutStop)
     layout.run()
+    return () => {
+      layout.off("layoutstop", onLayoutStop)
+      layout.stop()
+    }
 
   }, [data, hiddenIds, normalizeViewport, clearHover])
 

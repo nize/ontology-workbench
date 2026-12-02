@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { ImperativePanelHandle } from "react-resizable-panels"
 import { Search, PanelLeft, PanelRight } from "lucide-react"
 import { useSearchParams, useRouter, usePathname } from "next/navigation"
@@ -110,11 +111,14 @@ export function Shell({ children, nav, details }: ShellProps) {
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [isLeftCollapsed, isRightCollapsed, searchParams, pathname, router])
 
+  const diagramHref = `?${updateUrlParams(searchParams, { pane: "diagram" })}`
+  const workbenchLink = <Link href={diagramHref} className="font-bold">Ontology Workbench</Link>
+
   if (!isDesktop) {
     return (
       <div className="flex flex-col h-screen bg-background text-foreground">
         <header className="flex items-center justify-between p-4 border-b">
-          <div className="font-bold">Ontology Workbench</div>
+          {workbenchLink}
           <div className="flex items-center gap-2">
              <Button variant="ghost" size="icon" onClick={() => {}}>
                <Search className="h-5 w-5" />
@@ -136,14 +140,14 @@ export function Shell({ children, nav, details }: ShellProps) {
     <div className="h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
       <header className="flex items-center justify-between px-4 py-2 border-b h-14 shrink-0">
         <div className="flex items-center gap-4">
-          <div className="font-bold text-lg">Ontology Workbench</div>
+          <div className="text-lg">{workbenchLink}</div>
           <Button variant="ghost" size="icon" onClick={toggleLeft} className={cn(isLeftCollapsed && "text-muted-foreground")}>
             <PanelLeft className="h-5 w-5" />
           </Button>
         </div>
         
         <div className="flex-1 max-w-xl mx-4">
-          <GlobalSearch ref={searchInputRef} />
+          <GlobalSearch ref={searchInputRef} diagramHref={diagramHref} />
         </div>
 
         <div className="flex items-center gap-2">
