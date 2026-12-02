@@ -3,6 +3,8 @@ import { DiagramResponse } from "@acme/shared"
 
 import { apiGetJson } from "@/lib/api"
 
+export const DIAGRAM_QUERY_STALE_TIME_MS = 5 * 60 * 1000
+
 export function diagramQueryKey(center: string, radius: number, workspace?: string) {
   return ["diagram", center, radius, workspace] as const
 }
@@ -21,6 +23,7 @@ export function useDiagram(center: string, radius: number, workspace?: string) {
   return useQuery({
     queryKey: diagramQueryKey(center, radius, workspace),
     queryFn: () => fetchDiagram(center, radius, workspace),
-    enabled: !!center
+    enabled: !!center,
+    staleTime: DIAGRAM_QUERY_STALE_TIME_MS
   })
 }

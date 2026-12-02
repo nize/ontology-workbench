@@ -19,9 +19,8 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { useTypeTree } from "@/hooks/use-type-tree"
-import { diagramQueryKey, fetchDiagram } from "@/hooks/use-diagram"
-import { entityQueryKey, fetchEntity } from "@/hooks/use-entity"
-import { readRadius, updateUrlParams } from "@/lib/url-state"
+import { entityQueryKey, fetchEntity, ENTITY_QUERY_STALE_TIME_MS } from "@/hooks/use-entity"
+import { updateUrlParams } from "@/lib/url-state"
 
 interface FlattenedNode extends TypeTreeNode {
   depth: number
@@ -34,7 +33,6 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const queryClient = useQueryClient()
-  const radius = readRadius(searchParams)
   const [filter, setFilter] = React.useState("")
   const [expandedNodes, setExpandedNodes] = React.useState<Set<string>>(new Set())
   
@@ -64,8 +62,10 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
 
     const result: FlattenedNode[] = []
     
-    const traverse = (nodes: TypeTreeNode[], depth: number) => {
+    const traverse = (nodes: TypeTreeNode[], depth: number, path: Set<string>) => {
       for (const node of nodes) {
+        const hasCycleInPath = path.has(node.iri)
+
         // Apply filter
         if (filter && !node.label.toLowerCase().includes(filter.toLowerCase())) {
            // If node doesn't match, check if any children match (if we have them)
@@ -87,8 +87,10 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
         }
 
         if (isExpanded) {
-          if (children.length > 0) {
-            traverse(children, depth + 1)
+          if (children.length > 0 && !hasCycleInPath) {
+            const nextPath = new Set(path)
+            nextPath.add(node.iri)
+            traverse(children, depth + 1, nextPath)
           } else if (node.hasChildren && !areChildrenLoaded) {
              // Placeholder for loading
              result.push({ ...node, iri: `${node.iri}-loading`, label: "Loading...", depth: depth + 1, isExpanded: false, isLoading: true, hasChildren: false, childCount: 0, children: [] })
@@ -97,7 +99,7 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
       }
     }
 
-    traverse(rootNodes, 0)
+    traverse(rootNodes, 0, new Set())
     return result
   }, [rootNodes, expandedNodes, loadedChildren, filter])
 
@@ -114,11 +116,8 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
   const handleNodeHover = (iri: string) => {
     queryClient.prefetchQuery({
       queryKey: entityQueryKey(iri, workspace),
-      queryFn: () => fetchEntity(iri, workspace)
-    })
-    queryClient.prefetchQuery({
-      queryKey: diagramQueryKey(iri, radius, workspace),
-      queryFn: () => fetchDiagram(iri, radius, workspace)
+      queryFn: () => fetchEntity(iri, workspace),
+      staleTime: ENTITY_QUERY_STALE_TIME_MS
     })
   }
 

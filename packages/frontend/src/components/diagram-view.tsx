@@ -32,7 +32,9 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
   const { theme } = useTheme()
   const containerRef = React.useRef<HTMLDivElement>(null)
   const cyRef = React.useRef<cytoscape.Core | null>(null)
+  const resizeObserverRef = React.useRef<ResizeObserver | null>(null)
   const [radius, setRadius] = React.useState<number>(readRadius(searchParams))
+  const [renderError, setRenderError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     setRadius(readRadius(searchParams))
@@ -43,7 +45,6 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
     if (!cy) return
 
     const nodeCount = cy.nodes().length
-    const edgeCount = cy.edges().length
     const elements = cy.elements()
 
     if (nodeCount <= 1) {
@@ -64,6 +65,12 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
   }, [])
 
   const { data, isLoading, error, refetch } = useDiagram(iri, radius, workspace)
+
+  const handleRenderError = React.useCallback((context: string, err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err)
+    console.error(`[diagram-view] ${context}`, err)
+    setRenderError(`${context}: ${message}`)
+  }, [])
 
   const zoomAndRecenter = React.useCallback((factor: number) => {
     const cy = cyRef.current
@@ -89,37 +96,41 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
 
   // Initialize Cytoscape
   React.useEffect(() => {
-    if (isLoading || !containerRef.current) return
+    if (isLoading || !containerRef.current || renderError) return
 
     // Only initialize if not already initialized
     if (!cyRef.current) {
-      cyRef.current = cytoscape({
-        container: containerRef.current,
-        wheelSensitivity: 0.2,
-      })
+      try {
+        cyRef.current = cytoscape({
+          container: containerRef.current,
+          wheelSensitivity: 0.2,
+        })
 
-      // Add ResizeObserver
-      const ro = new ResizeObserver(() => {
-        if (cyRef.current) {
-          cyRef.current.resize()
-          normalizeViewport()
-        }
-      })
-      ro.observe(containerRef.current)
+        // Add ResizeObserver
+        resizeObserverRef.current = new ResizeObserver(() => {
+          if (cyRef.current) {
+            cyRef.current.resize()
+            normalizeViewport()
+          }
+        })
+        resizeObserverRef.current.observe(containerRef.current)
 
-      cyRef.current.on("tap", "node", (evt) => {
-        const node = evt.target
-        const nodeIri = node.data("iri")
-        if (nodeIri) {
-          const params = updateUrlParams(searchParams, {
-            center: nodeIri,
-            entity: nodeIri,
-            pane: "diagram",
-            details: "on"
-          })
-          router.push(`?${params.toString()}`)
-        }
-      })
+        cyRef.current.on("tap", "node", (evt) => {
+          const node = evt.target
+          const nodeIri = node.data("iri")
+          if (nodeIri) {
+            const params = updateUrlParams(searchParams, {
+              center: nodeIri,
+              entity: nodeIri,
+              pane: "diagram",
+              details: "on"
+            })
+            router.push(`?${params.toString()}`)
+          }
+        })
+      } catch (err) {
+        handleRenderError("Failed to initialize diagram canvas", err)
+      }
 
       // Cleanup function for when the component unmounts
       // We attach it to the ref so we can clean it up later if needed, 
@@ -131,11 +142,15 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
     // But we need to handle unmount.
     // Let's use a separate effect for cleanup or just check if container is still valid.
 
-  }, [isLoading, normalizeViewport]) // Run when loading finishes
+  }, [handleRenderError, isLoading, normalizeViewport, renderError, router, searchParams]) // Run when loading finishes
 
   // Cleanup on unmount
   React.useEffect(() => {
     return () => {
+      if (resizeObserverRef.current) {
+        resizeObserverRef.current.disconnect()
+        resizeObserverRef.current = null
+      }
       if (cyRef.current) {
         cyRef.current.destroy()
         cyRef.current = null
@@ -145,7 +160,7 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
 
   // Update Styles when Theme changes
   React.useEffect(() => {
-    if (!cyRef.current) return
+    if (!cyRef.current || renderError) return
 
     const isDark = theme === 'dark'
     const colors = {
@@ -160,7 +175,8 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
       edgeLabelColor: isDark ? '#94a3b8' : '#64748b', // slate-400 : slate-500
     }
 
-    cyRef.current.style([
+    try {
+      cyRef.current.style([
         {
           selector: "node",
           style: {
@@ -224,89 +240,110 @@ export function DiagramView({ iri, workspace }: DiagramViewProps) {
           style: { "line-style": "solid" }
         }
       ])
-  }, [theme, isLoading]) // Update style when theme changes or after init
+    } catch (err) {
+      handleRenderError("Failed to apply diagram style", err)
+    }
+  }, [handleRenderError, isLoading, renderError, theme]) // Update style when theme changes or after init
 
   // Update Data & Layout
   React.useEffect(() => {
     const cy = cyRef.current
-    if (!cy || !data) return
+    if (!cy || !data || renderError) return
 
-    cy.elements().remove()
+    try {
+      cy.elements().remove()
 
-    const nodes = data.nodes.map(n => ({
-      data: { 
-        id: n.id, 
-        iri: n.iri, 
-        label: n.label, 
-        isCenter: n.isCenter 
-      }
-    }))
-
-    const edges = data.edges.map(e => {
-      // @ts-ignore
-      let label = e.label || e.property
-      // Format cardinality
-      let card = ''
-      if (e.kind === 'some') card = '1..*'
-      else if (e.kind === 'all') card = '0..*'
-      else if (e.kind === 'min' && e.cardinality !== undefined) card = `${e.cardinality}..*`
-      else if (e.kind === 'max' && e.cardinality !== undefined) card = `0..${e.cardinality}`
-      else if (e.kind === 'exact' && e.cardinality !== undefined) card = `${e.cardinality}`
-      else if (e.kind === 'hasValue') card = '1'
-      
-      return {
+      const nodes = data.nodes.map(n => ({
         data: { 
-          id: e.id, 
-          source: e.source, 
-          target: e.target, 
-          label: label,
-          cardinalityLabel: card ? `[${card}]` : '',
-          kind: e.kind
+          id: n.id,
+          iri: n.iri,
+          label: n.label,
+          isCenter: n.isCenter
         }
-      }
-    })
+      }))
 
-    cy.add([...nodes, ...edges])
+      const edges = data.edges.map(e => {
+        let label = e.label || e.property
+        // Format cardinality
+        let card = ''
+        if (e.kind === 'some') card = '1..*'
+        else if (e.kind === 'all') card = '0..*'
+        else if (e.kind === 'min' && e.cardinality !== undefined) card = `${e.cardinality}..*`
+        else if (e.kind === 'max' && e.cardinality !== undefined) card = `0..${e.cardinality}`
+        else if (e.kind === 'exact' && e.cardinality !== undefined) card = `${e.cardinality}`
+        else if (e.kind === 'hasValue') card = '1'
 
-    const layoutName = edges.length === 0 ? "grid" : "cose"
+        return {
+          data: {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            label: label,
+            cardinalityLabel: card ? `[${card}]` : '',
+            kind: e.kind
+          }
+        }
+      })
 
-    const layout = cy.layout({
-      name: layoutName,
-      animate: true,
-      animationDuration: 500,
-      fit: false,
-      padding: 50,
-      // cose options
-      // @ts-ignore
-      componentSpacing: 100,
-      nodeOverlap: 20,
-      refresh: 20,
-      randomize: false,
-      nodeRepulsion: 400000,
-      idealEdgeLength: 100,
-      edgeElasticity: 100,
-      nestingFactor: 5,
-      gravity: 80,
-      numIter: 1000,
-      initialTemp: 200,
-      coolingFactor: 0.95,
-      minTemp: 1.0
-    })
+      cy.add([...nodes, ...edges])
 
-    layout.on("layoutstop", () => {
-      // Prevent tiny graphs from being aggressively zoomed in.
-      normalizeViewport()
-    })
-    layout.run()
+      const layoutName = edges.length === 0 ? "grid" : "cose"
 
-  }, [data, normalizeViewport])
+      const layout = cy.layout({
+        name: layoutName,
+        animate: true,
+        animationDuration: 500,
+        fit: false,
+        padding: 50,
+        // cose options
+        // @ts-ignore
+        componentSpacing: 100,
+        nodeOverlap: 20,
+        refresh: 20,
+        randomize: false,
+        nodeRepulsion: 400000,
+        idealEdgeLength: 100,
+        edgeElasticity: 100,
+        nestingFactor: 5,
+        gravity: 80,
+        numIter: 1000,
+        initialTemp: 200,
+        coolingFactor: 0.95,
+        minTemp: 1.0
+      })
 
-  if (error) {
+      layout.on("layoutstop", () => {
+        // Prevent tiny graphs from being aggressively zoomed in.
+        try {
+          normalizeViewport()
+        } catch (err) {
+          handleRenderError("Failed to normalize diagram viewport", err)
+        }
+      })
+      layout.run()
+    } catch (err) {
+      handleRenderError("Failed to render diagram layout", err)
+    }
+
+  }, [data, handleRenderError, normalizeViewport, renderError])
+
+  if (error || renderError) {
     return (
       <div className="flex h-full items-center justify-center text-destructive">
         <div className="text-center space-y-2">
-          <div>Error loading diagram.</div>
-          <Button size="sm" variant="outline" onClick={() => refetch()}>
+          <div>{renderError ? "Diagram render failed." : "Error loading diagram."}</div>
+          <Button size="sm" variant="outline" onClick={() => {
+            setRenderError(null)
+            if (resizeObserverRef.current) {
+              resizeObserverRef.current.disconnect()
+              resizeObserverRef.current = null
+            }
+            if (cyRef.current) {
+              cyRef.current.destroy()
+              cyRef.current = null
+            }
+            refetch()
+          }}>
             Retry
           </Button>
         </div>

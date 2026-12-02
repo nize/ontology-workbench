@@ -158,7 +158,7 @@ export class TypesService {
     for (const row of parentRows) {
       const classIri = row.class?.type === 'iri' ? row.class.value : undefined;
       const parentIri = row.parent?.type === 'iri' ? row.parent.value : undefined;
-      if (classIri && parentIri && !isBlankNodeIri(parentIri)) {
+      if (classIri && parentIri && classIri !== parentIri && !isBlankNodeIri(parentIri)) {
         const node = this.ensureNode(nodes, classIri);
         node.parents.add(parentIri);
         this.ensureNode(nodes, parentIri);
