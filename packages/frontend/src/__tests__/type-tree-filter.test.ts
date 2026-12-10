@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { TypeTreeNode } from "@acme/shared"
 
-import { flattenFilteredTree } from "../lib/type-tree-filter"
+import { flattenFilteredTree, pathAtRow } from "../lib/type-tree-filter"
 
 const node = (label: string, children: TypeTreeNode[] = [], matched = false): TypeTreeNode => ({
   iri: `urn:x:${label}`,
@@ -29,4 +29,10 @@ describe("flattenFilteredTree", () => {
   it("is empty for an empty tree", () => {
     expect(flattenFilteredTree([])).toEqual([])
   })
+})
+
+it("keeps the clicked occurrence when a type has multiple parents", () => {
+  const rows = flattenFilteredTree([node("A", [node("Agent")]), node("B", [node("Agent")])])
+    .map(({ node, depth }) => ({ iri: node.iri, depth }))
+  expect(pathAtRow(rows, 3)).toEqual(["urn:x:B", "urn:x:Agent"])
 })

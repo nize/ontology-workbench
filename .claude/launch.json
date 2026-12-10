@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "local-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/local-dev.js"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "lang-preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "(cd packages/backend && BACKEND_SPARQL_DRIVER=oxigraph PORT=4100 PRELOAD_TURTLE_FILES=$PWD/fixtures/dev.fibo-quickstart.ttl node dist/main.js) & (cd packages/frontend && NEXT_PUBLIC_API_BASE=http://localhost:4100 pnpm exec next dev -p ${PORT:-3100}); wait"
+      ],
+      "port": 3100
+    }
+  ]
+}

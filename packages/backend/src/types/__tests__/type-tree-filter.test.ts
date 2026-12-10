@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TypeTreeNode } from '@acme/shared';
 
-import { filterMaterializedTree, type MaterializedTree, type RawClassNode } from '../types.service.js';
+import { findTypePath, filterMaterializedTree, type MaterializedTree, type RawClassNode } from '../types.service.js';
 
 const NS = 'http://acme.example/onto#';
 
@@ -85,5 +85,17 @@ describe('filterMaterializedTree', () => {
   it('terminates on subclass cycles', () => {
     const tree = makeTree({ Root: [], X: ['Root', 'Y'], Y: ['X'] });
     expect(outline(filterMaterializedTree(tree, 'y'))).toEqual(['Root', '  X', '    Y*']);
+  });
+});
+
+describe('findTypePath', () => {
+  const tree = makeTree({ Agent: ['Loop', 'Long', 'B', 'A'], Long: ['Root'], Loop: ['Agent'], A: [], B: [], Orphan: ['Cycle'], Cycle: ['Orphan'] });
+  it('chooses a stable shortest path among multiple parents', () => {
+    expect(findTypePath(tree, NS + 'Agent')).toEqual([NS + 'A', NS + 'Agent']);
+    expect(findTypePath(tree, NS + 'A')).toEqual([NS + 'A']);
+  });
+  it('handles unreachable cycles and entities outside the hierarchy', () => {
+    expect(findTypePath(tree, NS + 'Cycle')).toEqual([]);
+    expect(findTypePath(tree, NS + 'missing')).toEqual([]);
   });
 });

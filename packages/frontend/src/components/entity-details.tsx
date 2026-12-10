@@ -2,11 +2,11 @@
 
 import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
-import { Check, Copy, CornerUpLeft, Diamond, Loader2 } from "lucide-react"
+import { Check, Copy, CornerUpLeft, Diamond, ListTree, Loader2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 
+import { RevealType } from "./hierarchy-navigation"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -26,6 +26,7 @@ interface EntityDetailsPanelProps {
 }
 
 export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
+  const revealType = React.useContext(RevealType)
   const { data: entity, isLoading, error, refetch } = useEntity(iri, scope)
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -122,7 +123,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
     })
 
   return (
-    <ScrollArea className="h-full">
+    <div className="h-full overflow-y-auto [overflow-wrap:anywhere]">
       <div className="space-y-6 p-4">
         {/* Header */}
         <div className="space-y-2">
@@ -137,6 +138,10 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
               <CopyIriButton iri={entity.iri} label={t("copyIri")} />
             </div>
           </div>
+          {entity.type === "class" && revealType && (
+            <button type="button" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+              onClick={() => revealType(entity.iri)}><ListTree size={15} />Show in type hierarchy</button>
+          )}
         </div>
 
         <Separator />
@@ -243,7 +248,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
         )}
 
       </div>
-    </ScrollArea>
+    </div>
   )
 }
 
@@ -343,7 +348,7 @@ function EntityChip({ iri, onClick }: { iri: string; onClick: () => void }) {
   return (
     <Badge 
       variant="secondary" 
-      className="cursor-pointer hover:bg-secondary/80 transition-colors"
+      className="max-w-full cursor-pointer hover:bg-secondary/80 transition-colors"
       onClick={onClick}
     >
       {label}

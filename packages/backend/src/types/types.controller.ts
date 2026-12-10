@@ -9,6 +9,12 @@ import { TypesService } from './types.service.js';
 export class TypesController {
   constructor(@Inject(TypesService) private readonly typesService: TypesService) {}
 
+  @Get('path')
+  async getTypePath(@Query('iri') iri?: string, @Query('workspace') workspace?: string, @Query('lang') lang?: string) {
+    if (!iri) throw new BadRequestException('Missing iri parameter');
+    return this.typesService.getTypePath(iri, resolveWorkspace(workspace), normalizeLanguage(lang));
+  }
+
   @Get('tree')
   async getTypeTree(
     @Query('root') rootParam?: string,

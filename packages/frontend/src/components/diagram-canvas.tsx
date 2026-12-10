@@ -4,6 +4,8 @@ import * as React from "react"
 import { Crosshair, EyeOff, Focus, GitBranch, Maximize, Minus, Plus, Workflow } from "lucide-react"
 import type { SavedDiagram } from "@acme/shared"
 
+import { RevealType } from "./hierarchy-navigation"
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu"
 import { Button } from "@/components/ui/button"
 import { layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point } from "@/lib/diagram-layout"
 import type { CanvasNode, CanvasEdge } from "@/lib/diagram-presentation"
@@ -94,6 +96,7 @@ function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positi
 export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
   { uml, nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onHide }, ref
 ) {
+  const revealType = React.useContext(RevealType)
   const surface = React.useRef<HTMLDivElement>(null)
   const [positions, setPositions] = React.useState<Positions>(saved?.positions ?? {})
   const latest = React.useRef(positions)
@@ -218,7 +221,8 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
           </g>
         })}
       </svg>
-      {boxes.map(node => <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
+      {boxes.map(node => {
+        const card = <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
         node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
         style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
         <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
@@ -247,7 +251,14 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
             <NodeAction label="Hide node" disabled={node.isCenter} onClick={() => onHide(node.id)}><EyeOff /></NodeAction>
           </div>
         </div>
-      </div>)}
+      </div>
+        return node.kind === "class" && revealType ? <ContextMenu key={node.id}>
+          <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+          <ContextMenuContent><ContextMenuItem onSelect={() => { onSelect(node.iri); revealType(node.iri) }}>
+            Show in type hierarchy
+          </ContextMenuItem></ContextMenuContent>
+        </ContextMenu> : card
+      })}
     </div>
     {nodes.length > 0 && !boxes.length && !error && <div role="status" className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Arranging diagram…</div>}
     {!nodes.length && <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">No classes to display.</div>}

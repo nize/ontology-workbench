@@ -191,6 +191,10 @@ export class TypesService {
     return items;
   }
 
+  async getTypePath(iri: string, workspace?: string, lang = DEFAULT_LANGUAGE): Promise<string[]> {
+    return findTypePath(await this.getMaterializedTree(workspace, lang), iri);
+  }
+
   async getTypeTree(
     root?: string,
     depth = 1,
@@ -393,6 +397,28 @@ export class TypesService {
       } satisfies TypeTreeNode;
     });
   }
+}
+
+/** Find a shortest displayed root path, breaking ties in tree order. */
+export function findTypePath(tree: MaterializedTree, iri: string): string[] {
+  if (!tree.nodes.has(iri)) return [];
+  const queue = [iri];
+  const next = new Map<string, string | null>([[iri, null]]);
+  const label = (id: string) => tree.nodes.get(id)?.label ?? fallbackLabel(id);
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i];
+    if (tree.childrenByParent.get(ROOT_KEY)?.has(id)) {
+      const path: string[] = [];
+      for (let step: string | null = id; step !== null; step = next.get(step)!) path.push(step);
+      return path;
+    }
+    for (const parent of [...tree.nodes.get(id)!.parents].sort((a, b) => compareIris(a, b, label))) {
+      if (next.has(parent) || !tree.nodes.has(parent)) continue;
+      next.set(parent, id);
+      queue.push(parent);
+    }
+  }
+  return [];
 }
 
 export function filterMaterializedTree(tree: MaterializedTree, needle: string): TypeTreeNode[] {

@@ -13,6 +13,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { VocabularyToggle } from "@/components/vocabulary-toggle"
 import { LanguageSelect } from "@/components/language-select"
 import { EntityDetailsPanel } from "@/components/entity-details"
+import { RevealType } from "./hierarchy-navigation"
 import { TypeNavigator } from "@/components/type-navigator"
 import { GlobalSearch } from "@/components/global-search"
 import { DevTelemetry } from "@/components/dev-telemetry"
@@ -42,6 +43,15 @@ export function Shell({ children, nav, details }: ShellProps) {
 
   const [isLeftCollapsed, setIsLeftCollapsed] = React.useState(false)
   const [isRightCollapsed, setIsRightCollapsed] = React.useState(true)
+
+  const [request, setRequest] = React.useState<{ iri: string } | null>(null)
+  const [mobileTree, setMobileTree] = React.useState(false)
+  const revealType = (iri: string) => {
+    setRequest({ iri })
+    if (isDesktop) leftPanelRef.current?.expand()
+    else setMobileTree(true)
+  }
+  const navigator = (visible: boolean) => nav || <TypeNavigator scope={scope} selected={entityIri} visible={visible} request={request} />
 
   const syncDetailsInUrl = React.useCallback(
     (collapsed: boolean) => {
@@ -117,7 +127,7 @@ export function Shell({ children, nav, details }: ShellProps) {
 
   if (!isDesktop) {
     return (
-      <div className="flex flex-col h-screen bg-background text-foreground">
+      <RevealType.Provider value={revealType}><div className="flex flex-col h-screen bg-background text-foreground">
         <header className="flex flex-wrap items-center justify-between gap-2 p-4 border-b">
           {workbenchLink}
           <OntologyPicker />
@@ -133,18 +143,24 @@ export function Shell({ children, nav, details }: ShellProps) {
         <main className="flex-1 overflow-auto p-4">
           {children}
         </main>
+        <aside hidden={!mobileTree} aria-label="Type hierarchy" className="absolute inset-y-0 left-0 z-40 w-[min(85vw,24rem)] border-r bg-background shadow-lg">
+          <div className="flex h-full flex-col">
+            <Button className="m-2 self-end" variant="outline" size="sm" onClick={() => setMobileTree(false)}>Close hierarchy</Button>
+            <div className="min-h-0 flex-1">{mobileTree || request ? navigator(mobileTree) : null}</div>
+          </div>
+        </aside>
         {entityIri && searchParams.get("details") === "on" && (
           <aside aria-label="Entity details" className="absolute inset-y-0 right-0 z-30 flex w-[min(85vw,24rem)] flex-col border-l bg-background shadow-lg">
             <Button className="m-2 self-end" variant="outline" size="sm" onClick={() => syncDetailsInUrl(true)}>Close details</Button>
             <div className="min-h-0 flex-1"><EntityDetailsPanel iri={entityIri} scope={scope} /></div>
           </aside>
         )}
-      </div>
+      </div></RevealType.Provider>
     )
   }
 
   return (
-    <div className="h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
+    <RevealType.Provider value={revealType}><div className="h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
       <header className="flex items-center justify-between px-4 py-2 border-b h-14 shrink-0">
         <div className="flex items-center gap-4">
           <div className="text-lg">{workbenchLink}</div>
@@ -182,7 +198,7 @@ export function Shell({ children, nav, details }: ShellProps) {
             className="bg-muted/10"
           >
             <div className="h-full overflow-hidden">
-              {nav || <TypeNavigator scope={scope} />}
+              {navigator(!isLeftCollapsed)}
             </div>
           </ResizablePanel>
           
@@ -218,6 +234,6 @@ export function Shell({ children, nav, details }: ShellProps) {
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
-    </div>
+    </div></RevealType.Provider>
   )
 }
