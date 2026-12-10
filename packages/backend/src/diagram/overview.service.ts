@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DEFAULT_LANGUAGE, pickByLanguage, type DiagramEdge, type DiagramEdgeKind, type DiagramResponse, type OverviewMethod } from '@acme/shared';
+import { DEFAULT_OVERVIEW_SIZE, DEFAULT_OVERVIEW_METHOD, DEFAULT_LANGUAGE, pickByLanguage, overviewLimits, type OverviewSize, type DiagramEdge, type DiagramEdgeKind, type DiagramResponse, type OverviewMethod } from '@acme/shared';
 
 import { EXPLICIT_STATEMENTS } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
@@ -12,8 +12,6 @@ const PREFIXES = `
   PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
   PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
   PREFIX skos: <http://www.w3.org/2004/02/skos/core#>`;
-const NODE_LIMIT = 12;
-const EDGE_LIMIT = 40;
 
 function fragment(iri: string) {
   return iri.split(/[#/:]/).pop() || iri;
@@ -26,7 +24,8 @@ export class OverviewService {
     @Inject(DiagramService) private readonly diagrams: DiagramService,
   ) {}
 
-  async getOverview(workspace?: string, lang = DEFAULT_LANGUAGE, method: OverviewMethod = 'hubs'): Promise<DiagramResponse> {
+  async getOverview(workspace?: string, lang = DEFAULT_LANGUAGE, method: OverviewMethod = DEFAULT_OVERVIEW_METHOD, size: OverviewSize = DEFAULT_OVERVIEW_SIZE): Promise<DiagramResponse> {
+    const limits = overviewLimits(size);
     const scope = (pattern: string) => workspace ? `GRAPH {{workspace}} { ${pattern} }` : pattern;
     const select = (fields: string, pattern: string) =>
       this.store.select(`${PREFIXES} SELECT DISTINCT ${fields} WHERE { ${scope(pattern)} }`, {}, workspace, EXPLICIT_STATEMENTS);
@@ -66,10 +65,10 @@ export class OverviewService {
     const endpoints = (r: Relation) => JSON.stringify([r.source, r.property, r.target]);
     const restricted = new Set(candidates.filter(r => r.kind !== 'subClassOf' && r.kind !== 'domainRange').map(endpoints));
     const relations = candidates.filter(r => r.kind !== 'domainRange' || !restricted.has(endpoints(r)));
-    const ranked = selectOverviewClasses(iris, relations, method, NODE_LIMIT);
+    const ranked = selectOverviewClasses(iris, relations, method, limits.nodes);
     const ids = new Map(ranked.map(iri => [iri, diagramId(['node', iri])]));
     const included = relations.filter(r => ids.has(r.source) && ids.has(r.target));
-    const edges: DiagramEdge[] = selectOverviewRelations(ranked, included, method, EDGE_LIMIT).map(r => ({
+    const edges: DiagramEdge[] = selectOverviewRelations(ranked, included, method, limits.edges).map(r => ({
       ...r, id: diagramId(['edge', r.source, r.property, r.target, r.kind, r.cardinality ?? '']),
       source: ids.get(r.source)!, target: ids.get(r.target)!,
       label: r.kind === 'subClassOf' ? 'subclass of' : label(r.property),
@@ -77,6 +76,6 @@ export class OverviewService {
     const nodes = await this.diagrams.enrichNodes(ranked.map(iri => ({
       iri, id: ids.get(iri)!, label: label(iri), kind: 'class', isCenter: false,
     })), workspace, lang);
-    return { center: '', radius: 0, overviewMethod: method, nodes, edges, truncated: iris.size > nodes.length || included.length > edges.length };
+    return { center: '', radius: 0, overviewMethod: method, overviewSize: size, nodes, edges, truncated: iris.size > nodes.length || included.length > edges.length };
   }
 }

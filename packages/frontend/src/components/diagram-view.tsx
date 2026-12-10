@@ -6,7 +6,7 @@ import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
 import { EyeOff, Network, Settings2 } from "lucide-react"
-import { isOverviewMethod, type DiagramNode, type DiagramResponse, type OverviewMethod, type SavedDiagram } from "@acme/shared"
+import { DEFAULT_OVERVIEW_METHOD, DEFAULT_OVERVIEW_SIZE, isOverviewSize, type OverviewSize, type DiagramNode, type DiagramResponse, type SavedDiagram } from "@acme/shared"
 
 import { useVocabulary } from "@/hooks/use-vocabulary"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
@@ -18,7 +18,7 @@ import { mergeNeighborhood, presentDiagram, type ViewOptions } from "@/lib/diagr
 import { RelationshipPreferences, useRelationshipPreferences } from "./relationship-preferences"
 import { DiagramCanvas, type CanvasHandle } from "./diagram-canvas"
 import { DiagramLibrary } from "./diagram-library"
-import { OverviewHighlights, OverviewMethodPicker, overviewMethods } from "./overview-controls"
+import { OverviewHighlights, OverviewSizePicker, overviewMethodLabels } from "./overview-controls"
 
 export function DiagramView() {
   const { scope } = useOntology()
@@ -27,8 +27,9 @@ export function DiagramView() {
   const iri = readCenter(params) ?? ""
   const name = iri ? undefined : params.get("drawing") || undefined
   const radius = readRadius(params)
-  const requestedMethod = params.get("method")
-  const method = isOverviewMethod(requestedMethod) ? requestedMethod : "pitch"
+  const method = DEFAULT_OVERVIEW_METHOD
+  const requestedSize = params.get("size")
+  const size = isOverviewSize(requestedSize) ? requestedSize : DEFAULT_OVERVIEW_SIZE
   const liveOverview = !iri && !name
   const lang = usePreferredLanguage()
   const client = useQueryClient()
@@ -39,8 +40,8 @@ export function DiagramView() {
     return () => { mounted.current = false }
   }, [])
   const [reload, bumpReload] = React.useReducer(n => n + 1, 0)
-  const overviewParams = scopeParams(scope, { lang, method })
-  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, scope, lang) : ["overview", scope, lang, method],
+  const overviewParams = scopeParams(scope, { lang, method, size })
+  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, scope, lang) : ["overview", scope, lang, method, size],
     queryFn: () => iri ? fetchDiagram(iri, radius, scope, lang) :
       apiGetJson<DiagramResponse>(`/diagram/overview?${overviewParams}`, { telemetryKey: "diagram.overview" }), enabled: !name, staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
   const stored = useQuery({ queryKey: ["saved-diagram", scope, name],
@@ -59,9 +60,9 @@ export function DiagramView() {
       else go({ drawing: n, center: null, entity: null, overview: null, radius: null, details: "off" })
     } catch { setOpenError(`Could not open “${n}”. Please retry.`) }
   }
-  const showOverview = (next: OverviewMethod) => go({ overview: "1", method: next, center: null, entity: null, drawing: null, radius: null, details: "off" })
-  const overview = () => showOverview(name && graph && !graph.center ? graph.overviewMethod ?? "hubs" : method)
-  const picker = liveOverview ? <OverviewMethodPicker method={method} onChange={showOverview} /> : null
+  const showOverview = (nextSize: OverviewSize) => go({ size: nextSize, overview: "1", method: null, center: null, entity: null, drawing: null, radius: null, details: "off" })
+  const overview = () => showOverview(name && graph && !graph.center ? graph.overviewSize ?? DEFAULT_OVERVIEW_SIZE : size)
+  const picker = liveOverview ? <OverviewSizePicker size={size} onChange={showOverview} /> : null
   if (!graph) {
     const query = name ? stored : model
     return <section className="flex h-full flex-col rounded-md border">
@@ -75,9 +76,9 @@ export function DiagramView() {
       </div>
     </section>
   }
-  return <><DiagramEditor key={JSON.stringify([scope, iri, radius, name, lang, reload, liveOverview ? method : null])}
+  return <><DiagramEditor key={JSON.stringify([scope, iri, radius, name, lang, reload, liveOverview ? method : null, liveOverview ? size : null])}
     initial={graph} saved={name ? stored.data : undefined} name={name} scope={scope} lang={lang}
-    selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview} methodPicker={picker}
+    selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview} sizePicker={picker}
     select={entity => go({ entity, details: "on", ...(iri ? { center: iri } : name ? {} : { overview: "1" }) })}
     focus={entity => go({ center: entity, entity, pane: "diagram", details: "on", drawing: null, overview: null })}
     radius={r => go({ center: graph.center, entity: graph.center, radius: String(r), drawing: null, overview: null })} />
@@ -86,10 +87,10 @@ export function DiagramView() {
 
 interface EditorProps {
   initial: DiagramResponse; saved?: SavedDiagram; name?: string; scope: OntologyScope; lang: string; selected?: string
-  methodPicker: React.ReactNode
+  sizePicker: React.ReactNode
   open(name: string): void; overview(): void; select(iri: string): void; focus(iri: string): void; radius(r: number): void
 }
-function DiagramEditor({ initial, saved, name, scope, lang, selected, open, overview, methodPicker, select, focus, radius }: EditorProps) {
+function DiagramEditor({ initial, saved, name, scope, lang, selected, open, overview, sizePicker, select, focus, radius }: EditorProps) {
   const { t } = useVocabulary()
   const [graph, setGraph] = React.useState(initial)
   const [hidden, setHidden] = React.useState(() => new Set(saved?.hiddenIds))
@@ -97,7 +98,7 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
   const [unfolded, setUnfolded] = React.useState(() => new Set(saved?.unfoldedIds))
   const [busy, setBusy] = React.useState(new Set<string>())
   const [error, setError] = React.useState("")
-  const [options, setOptions] = React.useState<ViewOptions>(saved?.options ?? { cardinalities: true, uml: false })
+  const [options, setOptions] = React.useState<ViewOptions>(saved?.options ?? { cardinalities: false, uml: false })
   const [defaults, storePreferences] = useRelationshipPreferences(scope)
   const [localPrefs, setLocalPrefs] = React.useState(saved?.layoutPreferences)
   const preferences = localPrefs ?? defaults
@@ -133,10 +134,10 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold" title={name || centerLabel}>{name || centerLabel || "Ontology overview"}</h1>
         <p className="text-[11px] text-muted-foreground">{visible.nodes.length} nodes · {visible.edges.length} relationships
-          {name && !graph.center && ` · ${overviewMethods[graph.overviewMethod ?? "hubs"].label}`}</p>
+          {!graph.center && ` · ${overviewMethodLabels[graph.overviewMethod ?? "hubs"]}`}</p>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        {methodPicker}
+        {sizePicker}
         {(graph.center || name) && <button className="diagram-menu-trigger" onClick={overview}><Network /> Overview</button>}
         <details className="relative" name="diagram-toolbar">
           <summary className="diagram-menu-trigger"><Settings2 /> View</summary>
@@ -172,9 +173,9 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
     <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} uml={options.uml} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
       busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
-    <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+    {(graph.center || !graph.nodes.length || hidden.size > 0) && <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
       <span>{!graph.center && !graph.nodes.length ? "This ontology contains no named classes."
-        : !graph.center ? overviewMethods[graph.overviewMethod ?? "hubs"].description
+        : !graph.center ? null
         : graph.truncated ? "Neighborhood limited. Expand individual nodes to explore further." :
           !graph.edges.length ? "No relationships found for this entity." : "Select a node for details. Drag to move it."}</span>
       {hidden.size > 0 && <details className="relative ml-auto">
@@ -184,7 +185,7 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
             onClick={() => setHidden(prev => toggle(prev, n.id))}>Show {n.label}</button>)}
           <button className="text-xs underline" onClick={() => setHidden(new Set())}>Show all</button>
         </div></details>}
-    </footer>
+    </footer>}
   </section>
 }
 

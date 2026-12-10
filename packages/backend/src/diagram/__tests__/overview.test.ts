@@ -45,7 +45,7 @@ describe('ontology overview', () => {
       :Parent a owl:Class ; rdfs:subClassOf :Parent ; rdfs:label "Parent"@en, "Förälder"@sv .
       :Child a owl:Class ; rdfs:subClassOf :Parent, [ a owl:Restriction ; owl:onProperty :knows ; owl:someValuesFrom :Parent ] .
       :knows a owl:ObjectProperty ; rdfs:label "knows"@en, "känner"@sv ; rdfs:domain :Child ; rdfs:range :Parent .`);
-    const graph = await overview.getOverview(workspace, 'sv');
+    const graph = await overview.getOverview(workspace, 'sv', 'hubs');
     expect(graph.nodes.map(n => n.iri).sort()).toEqual(['urn:test:Child', 'urn:test:Parent']);
     expect(graph.nodes.find(n => n.iri === 'urn:test:Parent')?.label).toBe('Förälder');
     expect(graph.edges.find(e => e.kind === 'some')?.label).toBe('känner');
@@ -64,13 +64,30 @@ describe('ontology overview', () => {
     const classes = Array.from({ length: 14 }, (_, i) => `:C${i} a owl:Class .`);
     const relations = Array.from({ length: 44 }, (_, i) => `:uses${i} a owl:ObjectProperty ; rdfs:domain :C1 ; rdfs:range :C0 .`);
     const { overview } = services([...classes, ...relations, ':C1 rdfs:subClassOf :C0 .'].join('\n'));
-    const graph = await overview.getOverview(workspace);
+    const graph = await overview.getOverview(workspace, 'en', 'hubs', '12');
     expect(graph.nodes).toHaveLength(12);
     expect(graph.edges).toHaveLength(40);
     expect(graph.truncated).toBe(true);
     const ids = new Set(graph.nodes.map(n => n.id));
     expect(graph.edges.every(e => ids.has(e.source) && ids.has(e.target))).toBe(true);
     expect(graph.edges.some(e => e.kind === 'subClassOf')).toBe(true);
+  });
+
+  it('applies each overview size to both classes and relationships', async () => {
+    const classes = Array.from({ length: 121 }, (_, i) => `:C${i} a owl:Class .`);
+    // Make a clique large enough to hit the edge cap at every pitch size.
+    const relations = classes.slice(0, 40).flatMap((_, i) =>
+      Array.from({ length: i }, (_, j) => `:C${i} rdfs:subClassOf :C${j} .`));
+    const api = new OverviewController(services([...classes, ...relations].join('\n')).overview);
+    for (const method of ['pitch', 'hubs', 'pagerank']) {
+      for (const [size, edges] of [['12', 40], ['24', 80], ['60', 200], ['120', 400]] as const) {
+        const graph = await api.getOverview(workspace, 'en', method, size);
+        expect(graph.overviewSize).toBe(size);
+        expect(graph.nodes).toHaveLength(Number(size));
+        expect(graph.edges).toHaveLength(edges);
+      }
+    }
+    expect(() => api.getOverview(workspace, 'en', 'pitch', '100')).toThrow('overview size');
   });
 
   it('uses the requested method and workspace, preserves directed declarations and accepts older clients', async () => {
@@ -88,7 +105,7 @@ describe('ontology overview', () => {
       expect(graph.edges.map(e => [labels.get(e.source), e.label, labels.get(e.target)])).toContainEqual(['Lån', 'principal', 'Amount']);
       expect((await api.getOverview('urn:workspace:empty', 'en', method)).nodes).toEqual([]);
     }
-    expect((await api.getOverview(workspace)).overviewMethod).toBe('hubs');
+    expect(await api.getOverview(workspace)).toMatchObject({ overviewMethod: 'pitch', overviewSize: '24' });
     expect(() => api.getOverview(workspace, 'en', 'other')).toThrow('Unknown overview method');
   });
 });

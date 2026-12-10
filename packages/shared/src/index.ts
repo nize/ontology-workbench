@@ -1,4 +1,4 @@
-import type { OverviewMethod } from './overview.js';
+import type { OverviewMethod, OverviewSize } from './overview.js';
 
 export interface TypeTreeNode {
   iri: string;
@@ -150,6 +150,7 @@ export interface DiagramResponse {
   truncated: boolean;
   /** Present on generated overviews. Snapshots created before method selection used hubs. */
   overviewMethod?: OverviewMethod;
+  overviewSize?: OverviewSize;
 }
 
 export * from './language.js';
