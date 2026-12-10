@@ -92,12 +92,11 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
     || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
   const ancestors = new Map(entity.ancestors?.map(a => [a.iri, a]))
   const sourceName = (iri: string) => ancestors.get(iri)?.label || iriDisplayName(iri)
+  const directParents = entity.superclasses
   function renderValues<T extends { inheritedFrom?: string }>(
-    items: T[], field: string, render: (value: T) => React.ReactNode
+    items: T[], field: string, render: (value: T) => React.ReactNode, labelWhenInheritedOnly = false
   ) {
-    const { visible, additional } = splitInheritedValues(items, (a, b) =>
-      (ancestors.get(a)?.distance ?? Infinity) - (ancestors.get(b)?.distance ?? Infinity)
-      || sourceName(a).localeCompare(sourceName(b)) || a.localeCompare(b))
+    const { visible, inherited } = splitInheritedValues(items, ancestors, directParents)
     const row = (item: T) => {
       const source = item.inheritedFrom
       return <div key={JSON.stringify(item)}>
@@ -109,11 +108,13 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
     }
     return <>
       {visible.map(row)}
-      {additional.length > 0 && <details key={iri} className="mt-1 text-sm">
+      {inherited.length > 0 && <details key={iri} className="group mt-1 text-sm">
         <summary className="cursor-pointer text-muted-foreground">
-          Also<span className="sr-only"> — additional values for {field}</span>
+          <span className="group-open:hidden">Show inherited</span>
+          <span className="hidden group-open:inline">Hide inherited</span>
+          <span className={labelWhenInheritedOnly && !visible.length ? "" : "sr-only"}> — {field}</span>
         </summary>
-        <div className="ml-2 mt-1 space-y-2 border-l pl-3">{additional.map(row)}</div>
+        <div className="ml-2 mt-1 space-y-2 border-l pl-3">{inherited.map(row)}</div>
       </details>}
     </>
   }
@@ -250,7 +251,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
                 <div key={property}>
                   {renderValues(rules, iriDisplayName(property), r => (
                     <RestrictionItem key={JSON.stringify(r)} restriction={r} plain={plain} onNavigate={navigateToEntity} />
-                  ))}
+                  ), true)}
                 </div>
               ))}
             </div>

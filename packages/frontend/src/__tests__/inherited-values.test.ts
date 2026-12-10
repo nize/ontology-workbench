@@ -2,17 +2,25 @@ import { describe, expect, it } from "vitest"
 import { splitInheritedValues } from "../lib/inherited-values"
 
 describe("details panel inherited values", () => {
-  const local = { value: "own", inheritedFrom: undefined }
-  const parent = { value: "parent", inheritedFrom: "P" }
-  const grandparent = { value: "grandparent", inheritedFrom: "G" }
-  const compare = (a: string, b: string) => Number(a === "G") - Number(b === "G")
-  it("shows all local values and places inherited values nearest first under Also", () => {
-    expect(splitInheritedValues([grandparent, local, parent, local], compare)).toEqual({
-      visible: [local, local], additional: [parent, grandparent]
+  const own = { value: "own definition", inheritedFrom: undefined }
+  const agent = { value: "agent definition", inheritedFrom: "Agent" }
+  const corporation = { value: "corporation definition", inheritedFrom: "Corporation" }
+  const ancestors = new Map([
+    ["Agent", { iri: "Agent", distance: 4 }],
+    ["Corporation", { iri: "Corporation", distance: 1 }]
+  ])
+  it("keeps the direct definition visible and sorts inherited definitions by distance", () => {
+    expect(splitInheritedValues([agent, own, corporation], ancestors, ["Corporation"])).toEqual({
+      visible: [own], inherited: [corporation, agent]
     })
   })
-  it("shows a complete inherited value even without a local declaration", () => {
-    expect(splitInheritedValues([grandparent, parent], compare)).toEqual({ visible: [parent], additional: [grandparent] })
-    expect(splitInheritedValues([parent], compare)).toEqual({ visible: [parent], additional: [] })
+  it("keeps every inherited value collapsed even when there is no local value", () => {
+    expect(splitInheritedValues([agent, corporation], ancestors, ["Corporation"])).toEqual({
+      visible: [], inherited: [corporation, agent]
+    })
+    expect(splitInheritedValues([corporation], ancestors, ["Corporation"]).visible).toEqual([])
+  })
+  it("still puts direct parents first if ancestor distances are unavailable", () => {
+    expect(splitInheritedValues([agent, corporation], new Map(), ["Corporation"]).inherited).toEqual([corporation, agent])
   })
 })
