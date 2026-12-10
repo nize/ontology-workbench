@@ -105,6 +105,10 @@ describe('EntitiesService', () => {
 
   it('retains the declaring class for transitive metadata without inheriting identity', async () => {
     const details = await service.getEntityDetails('http://acme.example/ontology#JointLoan', WORKSPACE_IRI);
+    expect(details.ancestors.slice(0, 2)).toEqual([
+      { iri: LOAN_IRI, distance: 1, label: 'Loan' },
+      { iri: ACCOUNT_IRI, distance: 2, label: 'Account' }
+    ]);
     expect(details.inheritedRestrictions).toContainEqual(expect.objectContaining({
       property: ACCOUNT_NUMBER_IRI, kind: 'exact', cardinality: 1, inheritedFrom: ACCOUNT_IRI
     }));
@@ -128,6 +132,10 @@ describe('EntitiesService', () => {
       } }
     `, {}, WORKSPACE_IRI);
     const details = await service.getEntityDetails('http://acme.example/ontology#JointLoan', WORKSPACE_IRI);
+    expect(details.ancestors.filter(a => a.iri === ACCOUNT_IRI)).toEqual([
+      { iri: ACCOUNT_IRI, distance: 2, label: 'Account' }
+    ]);
+    expect(details.ancestors.some(a => a.iri === details.iri)).toBe(false);
     expect(details.inheritedRestrictions.filter((item) => item.property === ACCOUNT_NUMBER_IRI)).toHaveLength(1);
     expect(details.inheritedRestrictions.some((item) => item.inheritedFrom === details.iri)).toBe(false);
   });

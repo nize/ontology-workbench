@@ -57,6 +57,7 @@ export interface EntityDetails {
   annotations: EntityAnnotation[];
   comment: LiteralValue;
   superclasses: string[];
+  ancestors: { iri: string; distance: number; label?: string }[];
   restrictions: Restriction[];
   inheritedRestrictions: (Restriction & { inheritedFrom: string })[];
   properties: ClassProperty[];
@@ -107,11 +108,13 @@ const ANNOTATIONS_QUERY = `
 `;
 
 const CLASS_SUPERCLASS_QUERY = `
-  SELECT DISTINCT ?superclass
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  SELECT DISTINCT ?child ?superclass
   WHERE {
     {{graphStart}}
-      {{entity}} <http://www.w3.org/2000/01/rdf-schema#subClassOf> ?superclass .
-      FILTER(isIRI(?superclass) && ?superclass != {{entity}})
+      {{entity}} rdfs:subClassOf* ?child .
+      ?child rdfs:subClassOf ?superclass .
+      FILTER(isIRI(?superclass))
     {{graphEnd}}
   }
 `;
@@ -385,7 +388,34 @@ export class EntitiesService {
       ]);
 
     const { labels, aliases, comment, groups } = this.normalizeAnnotations(annotations, lang, iri);
-    const superIris = this.normalizeIriSet(superclasses, 'superclass');
+    const parents = new Map<string, string[]>();
+    for (const { child, superclass } of superclasses) {
+      const list = parents.get(child.value) ?? [];
+      list.push(superclass.value);
+      parents.set(child.value, list);
+    }
+    const superIris = (parents.get(iri) ?? []).filter(parent => parent !== iri).sort();
+    const distances = new Map([[iri, 0]]);
+    const queue = [iri];
+    for (let i = 0; i < queue.length; i++) {
+      const child = queue[i];
+      for (const parent of parents.get(child) ?? []) {
+        if (distances.has(parent)) continue;
+        distances.set(parent, distances.get(child)! + 1);
+        queue.push(parent);
+      }
+    }
+    const ancestorLabels = new Map<string, LiteralValue[]>();
+    for (const { owner, predicate, value } of annotations) {
+      if (value?.type !== 'literal' || !owner || !['http://www.w3.org/2000/01/rdf-schema#label',
+        'http://www.w3.org/2004/02/skos/core#prefLabel'].includes(predicate?.value)) continue;
+      const list = ancestorLabels.get(owner.value) ?? [];
+      list.push(toLiteral(value));
+      ancestorLabels.set(owner.value, list);
+    }
+    const ancestors = queue.slice(1).map(iri => ({
+      iri, distance: distances.get(iri)!, label: pickByLanguage(ancestorLabels.get(iri) ?? [], lang)?.value
+    }));
     const classMetadata = metadata.get(iri);
     const restrictionList = classMetadata?.restrictions ?? [];
     const domainIris = this.normalizeIriSet(domain, 'domain');
@@ -400,6 +430,7 @@ export class EntitiesService {
       comment,
       annotations: groups,
       superclasses: superIris,
+      ancestors,
       restrictions: restrictionList.filter((item) => !item.inheritedFrom),
       inheritedRestrictions: restrictionList.filter((item): item is Restriction & { inheritedFrom: string } => !!item.inheritedFrom),
       properties: classMetadata?.properties ?? [],

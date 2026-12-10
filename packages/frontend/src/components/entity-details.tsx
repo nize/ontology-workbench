@@ -2,7 +2,7 @@
 
 import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
-import { Check, Copy, CornerUpLeft, Diamond, ListTree, Loader2 } from "lucide-react"
+import { Check, Copy, Diamond, ListTree, Loader2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 
 import { RevealType } from "./hierarchy-navigation"
@@ -89,38 +89,93 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   restrictions.sort((a, b) => a.property.localeCompare(b.property) || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
   const properties = [...(entity.properties ?? [])].sort((a, b) => a.property.localeCompare(b.property)
     || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
-  const annotationFields = [...(entity.annotations ?? [])]
-    .filter(({ predicate }) => !omitRepeatedLabel || (
-      predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
-      predicate !== "http://www.w3.org/2004/02/skos/core#prefLabel"
-    ))
-    .sort((a, b) => Number(b.predicate === definition) - Number(a.predicate === definition))
-    .map(({ predicate, label, values }) => {
-      const name = iriDisplayName(predicate)
-      const title = label || (plain ? plainAttributeName(name) : name)
-      const content = (
-        <ul className="space-y-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-          {values.map((term) => (
-            <li key={JSON.stringify(term)} className={term.inheritedFrom
-              ? "whitespace-pre-wrap border-l border-dashed pl-2 italic" : "whitespace-pre-wrap"}>
-              {term.language && <Badge variant="outline" className="mr-2">{term.language}</Badge>}
-              {term.type === "iri" && /^https?:\/\//i.test(term.value)
-                ? <a href={term.value} target="_blank" rel="noreferrer" className="underline">{term.value}</a>
-                : <span lang={term.language} title={term.datatype}>{term.value}</span>}
-              {term.inheritedFrom && <InheritedFrom iri={term.inheritedFrom} onClick={inspectOrigin} />}
-            </li>
-          ))}
-        </ul>
-      )
-      return plain ? (
-        <Section key={predicate} title={<span title={predicate}>{title}</span>}>{content}</Section>
-      ) : (
-        <div key={predicate}>
-          <h4 className="text-sm font-medium [overflow-wrap:anywhere]" title={predicate}>{title}</h4>
-          {content}
-        </div>
-      )
-    })
+  const sources = new Set<string>()
+  for (const item of [...properties, ...restrictions, ...(entity.annotations ?? []).flatMap(a => a.values)]) {
+    if (item.inheritedFrom) sources.add(item.inheritedFrom)
+  }
+  const ancestors = new Map(entity.ancestors?.map(a => [a.iri, a]))
+  const sourceName = (iri: string) => ancestors.get(iri)?.label || iriDisplayName(iri)
+  const orderedSources = [...sources].sort((a, b) =>
+    (ancestors.get(a)?.distance ?? Infinity) - (ancestors.get(b)?.distance ?? Infinity)
+    || sourceName(a).localeCompare(sourceName(b)) || a.localeCompare(b))
+  const renderAnnotations = (source?: string) => {
+    const annotationFields = (entity.annotations ?? [])
+      .map(a => ({ ...a, values: a.values.filter(v => v.inheritedFrom === source) }))
+      .filter(a => a.values.length > 0)
+      .filter(({ predicate }) => !omitRepeatedLabel || (
+        predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
+        predicate !== "http://www.w3.org/2004/02/skos/core#prefLabel"
+      ))
+      .sort((a, b) => Number(b.predicate === definition) - Number(a.predicate === definition))
+      .map(({ predicate, label, values }) => {
+        const name = iriDisplayName(predicate)
+        const title = label || (plain ? plainAttributeName(name) : name)
+        const content = (
+          <ul className="space-y-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {values.map((term) => (
+              <li key={JSON.stringify(term)} className="whitespace-pre-wrap">
+                {term.language && <Badge variant="outline" className="mr-2">{term.language}</Badge>}
+                {term.type === "iri" && /^https?:\/\//i.test(term.value)
+                  ? <a href={term.value} target="_blank" rel="noreferrer" className="underline">{term.value}</a>
+                  : <span lang={term.language} title={term.datatype}>{term.value}</span>}
+              </li>
+            ))}
+          </ul>
+        )
+        return plain ? (
+          <Section key={predicate} title={<span title={predicate}>{title}</span>}>{content}</Section>
+        ) : (
+          <div key={predicate}>
+            <h4 className="text-sm font-medium [overflow-wrap:anywhere]" title={predicate}>{title}</h4>
+            {content}
+          </div>
+        )
+      })
+
+    return plain ? annotationFields : annotationFields.length > 0 && (
+      <Section title="Annotations">
+        <div className="space-y-3">{annotationFields}</div>
+      </Section>
+    )
+  }
+  const renderProperties = (source?: string) => {
+    const items = properties.filter(p => p.inheritedFrom === source)
+    const rules = restrictions.filter(r => r.inheritedFrom === source)
+    return <>
+      {items.length > 0 && (
+        <Section title="Properties">
+          <ul className="space-y-2 text-sm">
+            {items.map((p) => (
+              <li key={JSON.stringify(p)}>
+                <button type="button" className="text-primary hover:underline" onClick={() => navigateToEntity(p.property)}>
+                  {iriDisplayName(p.property)}
+                </button>
+                {p.range && <span className="ml-1">{p.datatype
+                  ? datatypeText(p.range, plain)
+                  : <EntityChip iri={p.range} onClick={() => navigateToEntity(p.range!)} />}</span>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {/* Restrictions */}
+      {rules.length > 0 && (
+        <Section title={t("restrictions")}>
+          <div className="space-y-3">
+            {rules.map((r, i) => (
+              <RestrictionItem
+                key={i}
+                restriction={r}
+                plain={vocabulary === "plain"}
+                onNavigate={navigateToEntity}
+              />
+            ))}
+          </div>
+        </Section>
+      )}
+    </>
+  }
 
   return (
     <div className="h-full overflow-y-auto [overflow-wrap:anywhere]">
@@ -146,11 +201,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
 
         <Separator />
 
-        {plain ? annotationFields : annotationFields.length > 0 && (
-          <Section title="Annotations">
-            <div className="space-y-3">{annotationFields}</div>
-          </Section>
-        )}
+        {renderAnnotations()}
 
         {/* Superclasses */}
         {entity.superclasses && entity.superclasses.length > 0 && (
@@ -196,41 +247,21 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
           </Section>
         )}
 
-        {properties.length > 0 && (
-          <Section title="Properties">
-            <ul className="space-y-2 text-sm">
-              {properties.map((p) => (
-                <li key={JSON.stringify(p)} className={p.inheritedFrom ? "border-l border-dashed pl-2 text-muted-foreground" : ""}>
-                  <button type="button" className="text-primary hover:underline" onClick={() => navigateToEntity(p.property)}>
-                    {iriDisplayName(p.property)}
-                  </button>
-                  {p.range && <span className="ml-1">{p.datatype
-                    ? datatypeText(p.range, plain)
-                    : <EntityChip iri={p.range} onClick={() => navigateToEntity(p.range!)} />}</span>}
-                  {p.inheritedFrom && <InheritedFrom iri={p.inheritedFrom} onClick={inspectOrigin} />}
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
-
-        {/* Restrictions */}
-        {restrictions.length > 0 && (
-          <Section title={t("restrictions")}>
-            <div className="space-y-3">
-              {restrictions.map((r, i) => (
-                <RestrictionItem 
-                  key={i} 
-                  restriction={r} 
-                  plain={vocabulary === "plain"}
-                  onNavigate={navigateToEntity}
-                  onInspectOrigin={inspectOrigin}
-                />
-              ))}
+        {renderProperties()}
+        {orderedSources.map(source => (
+          <details key={JSON.stringify([entity.iri, source])} className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium" title={source}>
+              Inherited from {sourceName(source)}
+            </summary>
+            <div className="mt-3 space-y-4">
+              {renderAnnotations(source)}
+              {renderProperties(source)}
+              <button type="button" className="text-sm text-primary hover:underline"
+                onClick={() => inspectOrigin(source)}>View {sourceName(source)} details</button>
             </div>
-          </Section>
-        )}
-        
+          </details>
+        ))}
+
         {/* Individuals (for classes) */}
         {entity.type === 'class' && (
           <ClassIndividuals classIri={entity.iri} scope={scope} onNavigate={navigateToEntity} />
@@ -356,24 +387,12 @@ function EntityChip({ iri, onClick }: { iri: string; onClick: () => void }) {
   )
 }
 
-function InheritedFrom({ iri, onClick }: { iri: string; onClick: (iri: string) => void }) {
-  return (
-    <button type="button" title={iri} onClick={() => onClick(iri)}
-      className="mt-1 flex items-center gap-1 text-left text-xs italic text-muted-foreground hover:underline">
-      <CornerUpLeft className="h-3 w-3 shrink-0" aria-hidden="true" />
-      Inherited from {iriDisplayName(iri)}
-    </button>
-  )
-}
-
 function RestrictionItem({ 
   restriction, 
   plain,
-  onNavigate,
-  onInspectOrigin
+  onNavigate
 }: {
   restriction: Restriction & { inheritedFrom?: string };
-  onInspectOrigin: (iri: string) => void;
   plain: boolean;
   onNavigate: (iri: string) => void 
 }) {
@@ -433,7 +452,6 @@ function RestrictionItem({
         )}
         {content}
       </div>
-      {restriction.inheritedFrom && <InheritedFrom iri={restriction.inheritedFrom} onClick={onInspectOrigin} />}
     </div>
   )
 }
