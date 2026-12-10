@@ -15,6 +15,7 @@ import { useIndividuals } from "@/hooks/use-individuals"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 import { pickByLanguage } from "@acme/shared"
 import { useVocabulary } from "@/hooks/use-vocabulary"
+import { entityRelationships, type RelationshipFacts } from "@/lib/entity-relationships"
 import { splitInheritedValues } from "@/lib/inherited-values"
 import { readCenter } from "@/lib/url-state"
 import { emitToast } from "@/lib/toast-events"
@@ -84,17 +85,12 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   const entityTitle = getLabel(entity, lang)
   const omitRepeatedLabel = plain && entity.labels.length === 1 && entity.labels[0].value === entityTitle
   const definition = "http://www.w3.org/2004/02/skos/core#definition"
-  const restrictions: (Restriction & { inheritedFrom?: string })[] = [
-    ...(entity.restrictions ?? []), ...(entity.inheritedRestrictions ?? [])
-  ]
-  restrictions.sort((a, b) => a.property.localeCompare(b.property) || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
-  const properties = [...(entity.properties ?? [])].sort((a, b) => a.property.localeCompare(b.property)
-    || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
+  const relationships = entityRelationships(entity)
   const ancestors = new Map(entity.ancestors?.map(a => [a.iri, a]))
   const sourceName = (iri: string) => ancestors.get(iri)?.label || iriDisplayName(iri)
   const directParents = entity.superclasses
   function renderValues<T extends { inheritedFrom?: string }>(
-    items: T[], field: string, render: (value: T) => React.ReactNode, labelWhenInheritedOnly = false
+    items: T[], field: string, render: (value: T) => React.ReactNode
   ) {
     const { visible, inherited } = splitInheritedValues(items, ancestors, directParents)
     const row = (item: T) => {
@@ -112,11 +108,42 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
         <summary className="cursor-pointer text-muted-foreground">
           <span className="group-open:hidden">Show inherited</span>
           <span className="hidden group-open:inline">Hide inherited</span>
-          <span className={labelWhenInheritedOnly && !visible.length ? "" : "sr-only"}> — {field}</span>
+          <span className="sr-only"> — {field}</span>
         </summary>
         <div className="ml-2 mt-1 space-y-2 border-l pl-3">{inherited.map(row)}</div>
       </details>}
     </>
+  }
+
+  const renderRelationship = (row: (typeof relationships.visible)[number]) => {
+    const header = <button type="button" className="font-medium text-primary hover:underline"
+      onClick={() => navigateToEntity(row.property)}>{iriDisplayName(row.property)}</button>
+    const block = (facts: RelationshipFacts, first: boolean) => {
+      const ranges = [...new Map(facts.declarations.filter(p => p.range).map(p => [p.range!, p])).entries()]
+      const source = facts.inheritedFrom
+      return <div key={source || "direct"} className="space-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          {first && header}
+          {ranges.length > 0 && <span className="text-muted-foreground">{first ? "→" : "Target"}</span>}
+          {ranges.map(([range, p]) => p.datatype
+            ? <span key={range}>{datatypeText(range, plain)}</span>
+            : <EntityChip key={range} iri={range} onClick={() => navigateToEntity(range)} />)}
+        </div>
+        {facts.restrictions.map(r => <RestrictionItem key={JSON.stringify(r)} restriction={r}
+          plain={plain} onNavigate={navigateToEntity} />)}
+        {source && <button type="button" title={source} className="block text-xs text-muted-foreground hover:underline"
+          onClick={() => inspectOrigin(source)}>Inherited from {sourceName(source)}</button>}
+      </div>
+    }
+    return <li key={JSON.stringify([iri, row.property])} className="space-y-1 rounded-md border p-2 text-sm">
+      {row.direct ? <>
+        {block(row.direct, true)}
+        {row.inherited.length > 0 && <details>
+          <summary className="cursor-pointer text-muted-foreground">Show inherited<span className="sr-only"> for {iriDisplayName(row.property)}</span></summary>
+          <div className="space-y-2 border-l pl-3">{row.inherited.map(f => block(f, false))}</div>
+        </details>}
+      </> : row.inherited.map((f, index) => block(f, index === 0))}
+    </li>
   }
 
   const renderAnnotations = () => {
@@ -225,36 +252,16 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
           </Section>
         )}
 
-        {properties.length > 0 && (
-          <Section title="Properties">
-            <ul className="space-y-2 text-sm">
-              {[...groupBy(properties, p => p.property)].map(([property, declarations]) => (
-                <li key={property}>
-                  <button type="button" className="text-primary hover:underline" onClick={() => navigateToEntity(property)}>
-                    {iriDisplayName(property)}
-                  </button>
-                  {renderValues(declarations, iriDisplayName(property), p => p.range && (
-                    <span key={JSON.stringify(p)} className="ml-1">{p.datatype
-                      ? datatypeText(p.range, plain)
-                      : <EntityChip iri={p.range} onClick={() => navigateToEntity(p.range!)} />}</span>
-                  ))}
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
-
-        {restrictions.length > 0 && (
-          <Section title={t("restrictions")}>
-            <div className="space-y-3">
-              {[...groupBy(restrictions, r => r.property)].map(([property, rules]) => (
-                <div key={property}>
-                  {renderValues(rules, iriDisplayName(property), r => (
-                    <RestrictionItem key={JSON.stringify(r)} restriction={r} plain={plain} onNavigate={navigateToEntity} />
-                  ), true)}
-                </div>
-              ))}
-            </div>
+        {(relationships.visible.length > 0 || relationships.inherited.length > 0) && (
+          <Section title="Relationships">
+            {relationships.visible.length > 0 && <ul className="space-y-2">{relationships.visible.map(renderRelationship)}</ul>}
+            {relationships.inherited.length > 0 && <details key={iri} className="group mt-2 text-sm">
+              <summary className="cursor-pointer text-muted-foreground">
+                <span className="group-open:hidden">Show inherited relationships</span>
+                <span className="hidden group-open:inline">Hide inherited relationships</span>
+              </summary>
+              <ul className="mt-2 space-y-2">{relationships.inherited.map(renderRelationship)}</ul>
+            </details>}
           </Section>
         )}
 
@@ -277,17 +284,6 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       </div>
     </div>
   )
-}
-
-function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
-  const groups = new Map<K, T[]>()
-  for (const item of items) {
-    const key = keyOf(item)
-    const group = groups.get(key)
-    if (group) group.push(item)
-    else groups.set(key, [item])
-  }
-  return groups
 }
 
 const PANEL_INDIVIDUALS_PAGE_SIZE = 25
@@ -438,10 +434,8 @@ function RestrictionItem({
   }
 
   return (
-    <div className={`text-sm border rounded-md p-2 ${restriction.inheritedFrom ? "border-dashed bg-muted/30" : "bg-card"}`}>
+    <div className="ml-2 border-l pl-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <button type="button" className="text-primary hover:underline"
-          onClick={() => onNavigate(restriction.property)}>{iriDisplayName(restriction.property)}</button>
         <span className="text-muted-foreground">{plain ? restrictionQualifier(restriction) : restriction.kind}</span>
         {content}
       </div>
