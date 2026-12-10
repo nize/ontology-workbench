@@ -112,3 +112,15 @@ export function restrictionQualifier(restriction: Restriction): string {
       return `exactly ${restriction.cardinality}`
   }
 }
+
+/** The RDF predicate for the restriction itself, separate from a property's declared range. */
+export function owlRestrictionPredicate(r: Restriction): string {
+  switch (r.kind) {
+    case "some": return "owl:someValuesFrom"
+    case "all": return "owl:allValuesFrom"
+    case "hasValue": return "owl:hasValue"
+    case "min": return r.target || r.qualified ? "owl:minQualifiedCardinality" : "owl:minCardinality"
+    case "max": return r.target || r.qualified ? "owl:maxQualifiedCardinality" : "owl:maxCardinality"
+    case "exact": return r.target || r.qualified ? "owl:qualifiedCardinality" : "owl:cardinality"
+  }
+}

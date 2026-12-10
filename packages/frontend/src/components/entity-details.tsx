@@ -19,7 +19,7 @@ import { entityRelationships, type RelationshipFacts } from "@/lib/entity-relati
 import { splitInheritedValues } from "@/lib/inherited-values"
 import { readCenter } from "@/lib/url-state"
 import { emitToast } from "@/lib/toast-events"
-import { entityTypeLabel, isBuiltInVocabulary, plainDatatype, restrictionQualifier } from "@/lib/terms"
+import { entityTypeLabel, isBuiltInVocabulary, plainDatatype, owlRestrictionPredicate, restrictionQualifier } from "@/lib/terms"
 import { EntityDetails, LiteralValue, Restriction } from "@/types/entity"
 
 interface EntityDetailsPanelProps {
@@ -124,7 +124,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       return <div key={source || "direct"} className="space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           {first && header}
-          {ranges.length > 0 && <span className="text-muted-foreground">{first ? "→" : "Target"}</span>}
+          {ranges.length > 0 && <span className="text-muted-foreground">{plain ? (first ? "→" : "Target") : "rdfs:range"}</span>}
           {ranges.map(([range, p]) => p.datatype
             ? <span key={range}>{datatypeText(range, plain)}</span>
             : <EntityChip key={range} iri={range} onClick={() => navigateToEntity(range)} />)}
@@ -422,6 +422,9 @@ function RestrictionItem({
     content = (
       <div className="flex items-center gap-2">
         {!plain && <span>{r.cardinality}</span>}
+        {!plain && target && <span className="text-muted-foreground">
+          {target.type === "datatype" ? "owl:onDataRange" : "owl:onClass"}
+        </span>}
         {target && (
             target.type === 'iri' ? (
               <EntityChip iri={target.value} onClick={() => onNavigate(target.value)} />
@@ -436,7 +439,7 @@ function RestrictionItem({
   return (
     <div className="ml-2 border-l pl-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="text-muted-foreground">{plain ? restrictionQualifier(restriction) : restriction.kind}</span>
+        <span className="text-muted-foreground">{plain ? restrictionQualifier(restriction) : owlRestrictionPredicate(restriction)}</span>
         {content}
       </div>
     </div>

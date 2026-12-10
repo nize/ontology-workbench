@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_VOCABULARY, entityTypeLabel, restrictionQualifier, term } from "../lib/terms"
+import { DEFAULT_VOCABULARY, entityTypeLabel, owlRestrictionPredicate, restrictionQualifier, term } from "../lib/terms"
 
 describe("terms", () => {
   it("defaults to plain wording", () => {
@@ -25,5 +25,23 @@ describe("terms", () => {
     expect(restrictionQualifier({ kind: "some", property: "p", target: { type: "iri", value: "x" } })).toBe("at least one")
     expect(restrictionQualifier({ kind: "min", property: "p", cardinality: 2 })).toBe("at least 2")
     expect(restrictionQualifier({ kind: "exact", property: "p", cardinality: 1 })).toBe("exactly 1")
+  })
+
+  it("uses explicit OWL predicates for value and cardinality restrictions", () => {
+    const target = { type: "iri" as const, value: "urn:Address" }
+    for (const [kind, predicate] of [["some", "someValuesFrom"], ["all", "allValuesFrom"]] as const) {
+      expect(owlRestrictionPredicate({ kind, property: "p", target })).toBe("owl:" + predicate)
+    }
+    expect(owlRestrictionPredicate({ kind: "hasValue", property: "p", value: target })).toBe("owl:hasValue")
+    for (const [kind, basic, qualified] of [
+      ["min", "minCardinality", "minQualifiedCardinality"],
+      ["max", "maxCardinality", "maxQualifiedCardinality"],
+      ["exact", "cardinality", "qualifiedCardinality"]
+    ] as const) {
+      const rule = { kind, property: "p", cardinality: 0 }
+      expect(owlRestrictionPredicate(rule)).toBe("owl:" + basic)
+      expect(owlRestrictionPredicate({ ...rule, target })).toBe("owl:" + qualified)
+      expect(owlRestrictionPredicate({ ...rule, qualified: true })).toBe("owl:" + qualified)
+    }
   })
 })

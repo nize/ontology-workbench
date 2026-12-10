@@ -35,6 +35,7 @@ export type Restriction =
       kind: 'min' | 'max' | 'exact';
       property: string;
       cardinality: number;
+      qualified?: boolean;
       target?: RestrictionTarget;
     };
 

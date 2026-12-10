@@ -39,6 +39,7 @@ export type Restriction =
       kind: 'min' | 'max' | 'exact';
       property: string;
       cardinality: number;
+      qualified?: boolean;
       target?: RestrictionTarget;
     };
 
@@ -751,7 +752,7 @@ export class EntitiesService {
         results.push(
           qualifier
             ? { kind: 'min', property, cardinality: minCardinality, target: qualifier }
-            : { kind: 'min', property, cardinality: minCardinality }
+            : { kind: 'min', property, cardinality: minCardinality, ...(builder.minQualified !== undefined && { qualified: true }) }
         );
       }
 
@@ -760,7 +761,7 @@ export class EntitiesService {
         results.push(
           qualifier
             ? { kind: 'max', property, cardinality: maxCardinality, target: qualifier }
-            : { kind: 'max', property, cardinality: maxCardinality }
+            : { kind: 'max', property, cardinality: maxCardinality, ...(builder.maxQualified !== undefined && { qualified: true }) }
         );
       }
 
@@ -769,7 +770,7 @@ export class EntitiesService {
         results.push(
           qualifier
             ? { kind: 'exact', property, cardinality: exactCardinality, target: qualifier }
-            : { kind: 'exact', property, cardinality: exactCardinality }
+            : { kind: 'exact', property, cardinality: exactCardinality, ...(builder.exactQualified !== undefined && { qualified: true }) }
         );
       }
     }
