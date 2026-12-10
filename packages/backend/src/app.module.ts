@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { EntitiesModule } from './entities/entities.module.js';
-import { GraphStoreModule } from './sparql/graphStore.module.js';
+import { OntologiesModule } from './ontologies/ontologies.module.js';
 import { SearchModule } from './search/search.module.js';
 import { TypesModule } from './types/types.module.js';
 import { DiagramModule } from './diagram/diagram.module.js';
@@ -11,7 +11,7 @@ import { HealthController } from './health/health.controller.js';
 @Module({
   controllers: [HealthController],
   imports: [
-    GraphStoreModule.forRoot({ isGlobal: true }),
+    OntologiesModule,
     EntitiesModule,
     SearchModule,
     TypesModule,

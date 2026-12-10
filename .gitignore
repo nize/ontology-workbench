@@ -10,3 +10,6 @@ next-env.d.ts
 infra/graphdb/license/*
 !infra/graphdb/license/.gitkeep
 .security/
+
+# Optional admin catalog in the backend working directory
+ontologies.local.json

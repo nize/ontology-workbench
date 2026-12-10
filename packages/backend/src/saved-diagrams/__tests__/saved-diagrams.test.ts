@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SavedDiagram } from '@acme/shared';
 import { OxigraphLocalRepository } from '../../sparql/oxigraphLocalRepository.js';
 import { SavedDiagramsService } from '../saved-diagrams.service.js';
-import { createDiagramStore } from '../store.js';
+import { createWorkbenchStore } from '../../state/store.js';
 
 const name = 'Order / Åtgärd "A" & {{name}}';
 const state: SavedDiagram = {
@@ -65,10 +65,26 @@ describe('SavedDiagramsService', () => {
 describe('diagram repositories', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('uses the explicit shared workbench store and its writer credential', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    const store = createWorkbenchStore({
+      GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/acme',
+      DIAGRAMS_GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/previous',
+      WORKBENCH_GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/workbench',
+      GRAPHDB_AUTH_BASIC: 'reader:test', WORKBENCH_GRAPHDB_AUTH_BASIC: 'writer:test'
+    });
+    await new SavedDiagramsService(store).save(state, name);
+    expect(fetch).toHaveBeenCalledWith('http://graphdb:7200/repositories/workbench/statements',
+      expect.objectContaining({ headers: expect.objectContaining({
+        Authorization: `Basic ${Buffer.from('writer:test').toString('base64')}`
+      }) }));
+  });
+
   it('sends direct SPARQL updates to the separate GraphDB repository', async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetch);
-    const diagrams = new SavedDiagramsService(createDiagramStore({
+    const diagrams = new SavedDiagramsService(createWorkbenchStore({
       GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/ontology/',
       DIAGRAMS_GRAPHDB_AUTH_BASIC: 'writer:test'
     }));

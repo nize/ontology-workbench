@@ -2,9 +2,8 @@ import { BadRequestException, Controller, Get, Inject, Query } from '@nestjs/com
 
 import { normalizeLanguage } from '@acme/shared';
 
+import { resolveWorkspace } from '../ontologies/context.js';
 import { TypesService } from './types.service.js';
-
-const DEFAULT_WORKSPACE = process.env.DEFAULT_WORKSPACE;
 
 @Controller('types')
 export class TypesController {
@@ -21,12 +20,12 @@ export class TypesController {
     const language = normalizeLanguage(lang);
     const needle = filter?.trim();
     if (needle) {
-      return this.typesService.filterTypeTree(needle, workspace ?? DEFAULT_WORKSPACE, language);
+      return this.typesService.filterTypeTree(needle, resolveWorkspace(workspace), language);
     }
 
     const decodedRoot = rootParam;
     const depth = depthParam ? Number.parseInt(depthParam, 10) : 1;
-    const targetWorkspace = workspace ?? DEFAULT_WORKSPACE;
+    const targetWorkspace = resolveWorkspace(workspace);
 
     return this.typesService.getTypeTree(decodedRoot, depth, targetWorkspace, language);
   }
@@ -46,7 +45,7 @@ export class TypesController {
     }
     const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
     const offset = offsetParam ? Number.parseInt(offsetParam, 10) : undefined;
-    const targetWorkspace = workspace ?? DEFAULT_WORKSPACE;
+    const targetWorkspace = resolveWorkspace(workspace);
 
     return this.typesService.getIndividuals(classIri, limit, offset, targetWorkspace, normalizeLanguage(lang));
   }

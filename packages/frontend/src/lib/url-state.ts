@@ -18,10 +18,6 @@ export function readRadius(searchParams: ReadonlyURLSearchParams): number {
   return Math.min(2, Math.max(1, parsed))
 }
 
-export function readWorkspace(searchParams: ReadonlyURLSearchParams): string | undefined {
-  return searchParams.get("workspace") ?? undefined
-}
-
 export function updateUrlParams(
   searchParams: ReadonlyURLSearchParams,
   updates: Record<string, string | undefined | null>

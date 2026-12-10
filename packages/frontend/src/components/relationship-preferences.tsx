@@ -1,5 +1,7 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
+import { useOntology } from "@/components/ontology-picker"
 import * as React from 'react'
 import { parsePreferences, relationshipDirection, type LayoutDirection, type LayoutPreferences } from '@/lib/relationship-preferences'
 import type { LayoutEdge } from '@/lib/diagram-layout'
@@ -7,8 +9,11 @@ import type { LayoutEdge } from '@/lib/diagram-layout'
 const CHANGE_EVENT = 'workbench:relationship-layout'
 const memoryFallback = new Map<string, string>()
 
-export function useRelationshipPreferences(workspace = 'main'): [LayoutPreferences, (value: LayoutPreferences) => void] {
-  const key = `ontology-workbench:relationship-layout:${workspace}`
+export function useRelationshipPreferences(scope: OntologyScope): [LayoutPreferences, (value: LayoutPreferences) => void] {
+  const { catalog } = useOntology()
+  const key = scope.ontology === catalog.legacyOntologyId
+    ? `ontology-workbench:relationship-layout:${scope.workspace ?? 'main'}`
+    : `ontology-workbench:ontology-relationship-layout:${JSON.stringify([scope.ontology, scope.workspace])}`
   const subscribe = React.useCallback((notify: () => void) => {
     const onStorage = (event: StorageEvent) => { if (!event.key || event.key === key) notify() }
     window.addEventListener(CHANGE_EVENT, notify)

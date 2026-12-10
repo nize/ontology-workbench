@@ -1,26 +1,25 @@
 "use client"
 
+import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
 import type { SavedDiagram } from "@acme/shared"
 import { apiGetJson, apiPutJson } from "@/lib/api"
 
-function diagramPath(workspace?: string, name?: string) {
-  const params = new URLSearchParams()
-  if (workspace) params.set("workspace", workspace)
+function diagramPath(scope: OntologyScope, name?: string) {
+  const params = scopeParams(scope)
   if (name !== undefined) params.set("name", name)
-  const query = params.toString()
-  return `/diagrams${name === undefined ? "" : "/by-name"}${query ? `?${query}` : ""}`
+  return `/diagrams${name === undefined ? "" : "/by-name"}?${params}`
 }
 
-export function listDiagrams(workspace?: string) {
-  return apiGetJson<string[]>(diagramPath(workspace), { telemetryKey: "diagram.list", silentErrorToast: true })
+export function listDiagrams(scope: OntologyScope) {
+  return apiGetJson<string[]>(diagramPath(scope), { telemetryKey: "diagram.list", silentErrorToast: true })
 }
 
-export function loadDiagram(name: string, workspace?: string) {
-  return apiGetJson<SavedDiagram>(diagramPath(workspace, name), { telemetryKey: "diagram.load", silentErrorToast: true })
+export function loadDiagram(name: string, scope: OntologyScope) {
+  return apiGetJson<SavedDiagram>(diagramPath(scope, name), { telemetryKey: "diagram.load", silentErrorToast: true })
 }
 
-export function saveDiagram(name: string, state: SavedDiagram, workspace?: string) {
-  return apiPutJson<{ name: string }>(diagramPath(workspace, name), state, {
+export function saveDiagram(name: string, state: SavedDiagram, scope: OntologyScope) {
+  return apiPutJson<{ name: string }>(diagramPath(scope, name), state, {
     telemetryKey: "diagram.save", silentErrorToast: true
   })
 }

@@ -18,12 +18,11 @@
 GraphDB → Backend (SPARQL SELECT/CONSTRUCT) → Normalized JSON → Frontend.
 Indexer job (backend) extracts labels/comments to search index.
 
-## Workspaces
-Ontology queries read the requested named graph or the configured default workspace.
-Named diagram snapshots live in a separate writable repository, with names scoped to
-the ontology workspace. Omitting both the workspace parameter and `DEFAULT_WORKSPACE`
-uses the default ontology graph.
+## Ontologies and workspaces
 
+The backend loads an admin-managed ontology catalog at startup. `GET /ontologies` publishes display labels and stable IDs. Each ontology request resolves its `ontology` parameter to a configured read-only repository client. A request-local context carries the selection through asynchronous SPARQL queries. Backend search indexes, class trees, individual lists and language caches include the ontology and workspace in their keys. The frontend also carries both through all requests, prefetches and query keys.
+
+A workspace selects a named graph within the selected ontology repository. Unscoped requests use that repository's default query dataset. One separate writable workbench repository stores diagram snapshots for all ontologies. Their names are scoped by ontology and workspace. The original repository keeps its legacy storage keys independently of the catalog default. See [configuring curated ontologies](ONTOLOGIES.md) for deployment and compatibility.
 
 ## Inheritance and diagram presentation
 

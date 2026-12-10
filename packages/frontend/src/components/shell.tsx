@@ -1,5 +1,6 @@
 "use client"
 
+import { OntologyPicker, useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import Link from "next/link"
 import { ImperativePanelHandle } from "react-resizable-panels"
@@ -17,7 +18,7 @@ import { GlobalSearch } from "@/components/global-search"
 import { DevTelemetry } from "@/components/dev-telemetry"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
-import { readCenter, readWorkspace, updateUrlParams } from "@/lib/url-state"
+import { readCenter, updateUrlParams } from "@/lib/url-state"
 
 interface ShellProps {
   children: React.ReactNode
@@ -33,7 +34,7 @@ export function Shell({ children, nav, details }: ShellProps) {
   const router = useRouter()
   const pathname = usePathname()
   const entityIri = searchParams.get("entity") ?? readCenter(searchParams)
-  const workspace = readWorkspace(searchParams)
+  const { scope } = useOntology()
 
   const leftPanelRef = React.useRef<ImperativePanelHandle>(null)
   const rightPanelRef = React.useRef<ImperativePanelHandle>(null)
@@ -117,13 +118,14 @@ export function Shell({ children, nav, details }: ShellProps) {
   if (!isDesktop) {
     return (
       <div className="flex flex-col h-screen bg-background text-foreground">
-        <header className="flex items-center justify-between p-4 border-b">
+        <header className="flex flex-wrap items-center justify-between gap-2 p-4 border-b">
           {workbenchLink}
+          <OntologyPicker />
           <div className="flex items-center gap-2">
              <Button variant="ghost" size="icon" onClick={() => {}}>
                <Search className="h-5 w-5" />
              </Button>
-             <LanguageSelect workspace={workspace} />
+             <LanguageSelect scope={scope} />
              <VocabularyToggle />
              <ThemeToggle />
           </div>
@@ -134,7 +136,7 @@ export function Shell({ children, nav, details }: ShellProps) {
         {entityIri && searchParams.get("details") === "on" && (
           <aside aria-label="Entity details" className="absolute inset-y-0 right-0 z-30 flex w-[min(85vw,24rem)] flex-col border-l bg-background shadow-lg">
             <Button className="m-2 self-end" variant="outline" size="sm" onClick={() => syncDetailsInUrl(true)}>Close details</Button>
-            <div className="min-h-0 flex-1"><EntityDetailsPanel iri={entityIri} workspace={workspace} /></div>
+            <div className="min-h-0 flex-1"><EntityDetailsPanel iri={entityIri} scope={scope} /></div>
           </aside>
         )}
       </div>
@@ -146,6 +148,7 @@ export function Shell({ children, nav, details }: ShellProps) {
       <header className="flex items-center justify-between px-4 py-2 border-b h-14 shrink-0">
         <div className="flex items-center gap-4">
           <div className="text-lg">{workbenchLink}</div>
+          <OntologyPicker />
           <Button variant="ghost" size="icon" onClick={toggleLeft} className={cn(isLeftCollapsed && "text-muted-foreground")}>
             <PanelLeft className="h-5 w-5" />
           </Button>
@@ -160,7 +163,7 @@ export function Shell({ children, nav, details }: ShellProps) {
           <Button variant="ghost" size="icon" onClick={toggleRight} className={cn(isRightCollapsed && "text-muted-foreground")}>
             <PanelRight className="h-5 w-5" />
           </Button>
-          <LanguageSelect workspace={workspace} />
+          <LanguageSelect scope={scope} />
           <VocabularyToggle />
           <ThemeToggle />
         </div>
@@ -179,7 +182,7 @@ export function Shell({ children, nav, details }: ShellProps) {
             className="bg-muted/10"
           >
             <div className="h-full overflow-hidden">
-              {nav || <TypeNavigator workspace={workspace} />}
+              {nav || <TypeNavigator scope={scope} />}
             </div>
           </ResizablePanel>
           
@@ -210,7 +213,7 @@ export function Shell({ children, nav, details }: ShellProps) {
             className="bg-muted/10"
           >
              <div className="h-full overflow-hidden">
-              {details || (entityIri ? <EntityDetailsPanel iri={entityIri} workspace={workspace} /> : <div className="p-4 text-muted-foreground text-sm">Entity Details</div>)}
+              {details || (entityIri ? <EntityDetailsPanel iri={entityIri} scope={scope} /> : <div className="p-4 text-muted-foreground text-sm">Entity Details</div>)}
             </div>
           </ResizablePanel>
         </ResizablePanelGroup>

@@ -57,8 +57,9 @@ digests, SBOMs and scan reports are on the
 |---|---|---|
 | backend | `GRAPHDB_ENDPOINT` | **Required.** `http://<host>:7200/repositories/<repository-id>` |
 | backend | `GRAPHDB_AUTH_BASIC` | `user:password`, if GraphDB has security enabled. Store it as a secret. |
-| backend | `DIAGRAMS_GRAPHDB_ENDPOINT` | Writable diagram repository URL. Defaults to the ontology repository URL with `-diagrams` appended. |
-| backend | `DIAGRAMS_GRAPHDB_AUTH_BASIC` | Optional separate writer credentials. Defaults to `GRAPHDB_AUTH_BASIC`. |
+| backend | `WORKBENCH_GRAPHDB_ENDPOINT` | One writable repository for all application state. Also accepts the older `DIAGRAMS_GRAPHDB_ENDPOINT`. Defaults to the original ontology endpoint with `-diagrams` appended. |
+| backend | `ONTOLOGY_CATALOG_FILE` | Optional [catalog of existing repositories](ONTOLOGIES.md). Mount its JSON file read-only at this path in the backend container. |
+| backend | `WORKBENCH_GRAPHDB_AUTH_BASIC` | Optional separate writer credential. Falls back to `DIAGRAMS_GRAPHDB_AUTH_BASIC` and then `GRAPHDB_AUTH_BASIC`. |
 | backend | `REQUEST_TIMEOUT_MS` | Optional timeout for GraphDB requests |
 | backend | `NODE_EXTRA_CA_CERTS` | Path to a mounted CA file, if GraphDB's HTTPS certificate uses a private CA |
 | frontend | `BACKEND_URL` | `http://ontology-backend:4000` |

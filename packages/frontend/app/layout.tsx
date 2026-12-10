@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Providers } from "@/components/providers";
+import { OntologyBoundary } from "@/components/ontology-picker";
 import { Shell } from "@/components/shell";
 import "./globals.css";
 
@@ -19,9 +20,7 @@ export default function RootLayout({
       <body>
         <Providers>
           <Suspense fallback={<div className="h-screen w-full flex items-center justify-center">Loading...</div>}>
-            <Shell>
-              {children}
-            </Shell>
+            <OntologyBoundary><Shell>{children}</Shell></OntologyBoundary>
           </Suspense>
         </Providers>
       </body>

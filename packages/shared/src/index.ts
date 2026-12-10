@@ -182,3 +182,11 @@ export interface EntityAnnotation {
     inheritedFrom?: string;
   }[];
 }
+
+/** Public catalog. Repository endpoints and credentials stay on the backend. */
+export interface OntologyCatalogResponse {
+  /** Owner of browser preferences from the single-ontology workbench. */
+  legacyOntologyId?: string;
+  defaultId: string;
+  ontologies: { id: string; label: string }[];
+}

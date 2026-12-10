@@ -1,5 +1,6 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
 import { Check, Copy, CornerUpLeft, Diamond, Loader2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -21,11 +22,11 @@ import { EntityDetails, LiteralValue, Restriction } from "@/types/entity"
 
 interface EntityDetailsPanelProps {
   iri: string | null
-  workspace?: string
+  scope: OntologyScope
 }
 
-export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) {
-  const { data: entity, isLoading, error, refetch } = useEntity(iri, workspace)
+export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
+  const { data: entity, isLoading, error, refetch } = useEntity(iri, scope)
   const router = useRouter()
   const searchParams = useSearchParams()
   const { vocabulary, t } = useVocabulary()
@@ -227,7 +228,7 @@ export function EntityDetailsPanel({ iri, workspace }: EntityDetailsPanelProps) 
         
         {/* Individuals (for classes) */}
         {entity.type === 'class' && (
-          <ClassIndividuals classIri={entity.iri} workspace={workspace} onNavigate={navigateToEntity} />
+          <ClassIndividuals classIri={entity.iri} scope={scope} onNavigate={navigateToEntity} />
         )}
 
         {/* Types (for individuals) */}
@@ -250,15 +251,15 @@ const PANEL_INDIVIDUALS_PAGE_SIZE = 25
 
 function ClassIndividuals({
   classIri,
-  workspace,
+  scope,
   onNavigate
 }: {
   classIri: string
-  workspace?: string
+  scope: OntologyScope
   onNavigate: (iri: string) => void
 }) {
   const { data, isLoading, isError, hasNextPage, isFetchingNextPage, fetchNextPage } =
-    useIndividuals(classIri, PANEL_INDIVIDUALS_PAGE_SIZE, workspace)
+    useIndividuals(classIri, PANEL_INDIVIDUALS_PAGE_SIZE, scope)
   const { t } = useVocabulary()
 
   if (isLoading) {

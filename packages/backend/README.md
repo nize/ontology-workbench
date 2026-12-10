@@ -24,6 +24,8 @@ pnpm start:dev
 
 ## API
 
+`GET /ontologies` lists the admin-configured ontologies and default ID. All ontology data and diagram routes accept an optional `ontology=<id>`. See [catalog configuration and API behavior](../../docs/ONTOLOGIES.md).
+
 Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `/types/individuals`, `/search`, `/diagram`) accepts `lang=` — a BCP 47 tag, `en` when missing or malformed. Literals are picked in this order: exact tag, same primary language (`sv` ~ `sv-SE`), untagged, English, then any other.
 
 - `GET /languages?workspace=` — language tags used on `rdfs:label`, `skos:prefLabel`, `skos:altLabel`, `rdfs:comment` and `skos:definition`, most used first, as `{ default, languages: [{ tag, count }] }`. Always includes `en`.
@@ -48,13 +50,7 @@ Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `
 
 ### Diagram storage
 
-Named diagrams use a separate GraphDB repository. By default the backend appends
-`-diagrams` to `GRAPHDB_ENDPOINT`. For an existing installation, provision that
-repository and grant the backend account read/write access to it. Configure
-`DIAGRAMS_GRAPHDB_ENDPOINT` to select another repository URL or
-`DIAGRAMS_GRAPHDB_AUTH_BASIC` to supply a dedicated account. The ontology account
-only needs read access. Each workspace has its own named graph in the diagram
-repository.
+Named diagrams for all ontologies use one separate writable workbench repository. Configure it using `WORKBENCH_GRAPHDB_ENDPOINT` and optionally `WORKBENCH_GRAPHDB_AUTH_BASIC`. The older `DIAGRAMS_GRAPHDB_*` settings remain valid. The fallback endpoint appends `-diagrams` to the original `GRAPHDB_ENDPOINT`. The ontology reader only needs read access. Diagram names are scoped to the selected ontology and workspace.
 
 The Fuseki driver uses a separate dataset with the same suffix, configurable using
 `DIAGRAMS_FUSEKI_ENDPOINT` and `DIAGRAMS_FUSEKI_AUTH_BASIC`. The embedded Oxigraph

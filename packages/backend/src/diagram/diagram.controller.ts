@@ -2,9 +2,8 @@ import { BadRequestException, Controller, Get, Inject, Query } from '@nestjs/com
 
 import { normalizeLanguage } from '@acme/shared';
 
+import { resolveWorkspace } from '../ontologies/context.js';
 import { DiagramService } from './diagram.service.js';
-
-const DEFAULT_WORKSPACE = process.env.DEFAULT_WORKSPACE;
 
 @Controller('diagram')
 export class DiagramController {
@@ -23,7 +22,7 @@ export class DiagramController {
       throw new BadRequestException('Missing center parameter');
     }
     const radius = radiusParam ? Number.parseInt(radiusParam, 10) : 1;
-    const targetWorkspace = workspace ?? DEFAULT_WORKSPACE;
+    const targetWorkspace = resolveWorkspace(workspace);
 
     return this.diagramService.getDiagram(center, radius, targetWorkspace, normalizeLanguage(lang));
   }

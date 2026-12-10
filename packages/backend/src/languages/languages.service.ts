@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DEFAULT_LANGUAGE, LanguageOption, LanguagesResponse } from '@acme/shared';
 
+import { workspaceCacheKey } from '../ontologies/context.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
 
 // Only the annotations the UI shows as names and definitions count; language tags on
@@ -32,7 +33,7 @@ export class LanguagesService {
 
   invalidate(workspace?: string): void {
     if (workspace) {
-      this.cache.delete(workspace);
+      this.cache.delete(workspaceCacheKey(workspace));
       return;
     }
     this.cache.clear();
@@ -40,7 +41,7 @@ export class LanguagesService {
 
   /** Language tags used on labels and definitions in the workspace, most used first. */
   async getLanguages(workspace?: string): Promise<LanguagesResponse> {
-    const key = workspace ?? 'DEFAULT';
+    const key = workspaceCacheKey(workspace);
     const cached = this.cache.get(key);
     if (cached) {
       return cached;

@@ -16,3 +16,5 @@
 infra
 docs
 tasks
+
+**/ontologies.local.json

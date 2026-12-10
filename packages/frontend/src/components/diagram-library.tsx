@@ -1,5 +1,6 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { FolderOpen } from "lucide-react"
@@ -8,8 +9,8 @@ import type { SavedDiagram } from "@acme/shared"
 import { Button } from "@/components/ui/button"
 import { listDiagrams, saveDiagram } from "@/lib/saved-diagrams"
 
-export function DiagramLibrary({ name, workspace, snapshot, onOpen }: {
-  name?: string; workspace?: string; snapshot?: () => SavedDiagram | null; onOpen(name: string): void
+export function DiagramLibrary({ name, scope, snapshot, onOpen }: {
+  name?: string; scope: OntologyScope; snapshot?: () => SavedDiagram | null; onOpen(name: string): void
 }) {
   const panel = React.useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = React.useState(false)
@@ -18,8 +19,8 @@ export function DiagramLibrary({ name, workspace, snapshot, onOpen }: {
   const [confirmation, setConfirmation] = React.useState("")
   const [message, setMessage] = React.useState("")
   const client = useQueryClient()
-  const key = ["saved-diagrams", workspace]
-  const names = useQuery({ queryKey: key, queryFn: () => listDiagrams(workspace), enabled: open })
+  const key = ["saved-diagrams", scope]
+  const names = useQuery({ queryKey: key, queryFn: () => listDiagrams(scope), enabled: open })
   const filename = input.trim()
   async function save(event: React.FormEvent) {
     event.preventDefault()
@@ -33,9 +34,9 @@ export function DiagramLibrary({ name, workspace, snapshot, onOpen }: {
     if (!state) { setMessage("Wait for the diagram to finish arranging, then save again."); return }
     setPending(true)
     try {
-      await saveDiagram(filename, state, workspace)
+      await saveDiagram(filename, state, scope)
       // Keep the open editor intact. Reopening its name fetches the new snapshot.
-      await client.invalidateQueries({ queryKey: ["saved-diagram", workspace, filename], refetchType: "none" })
+      await client.invalidateQueries({ queryKey: ["saved-diagram", scope, filename], refetchType: "none" })
       client.setQueryData<string[]>(key, existing => [...new Set([...(existing ?? []), filename])].sort())
       setMessage(`Saved “${filename}”.`)
       setConfirmation("")
@@ -63,7 +64,7 @@ export function DiagramLibrary({ name, workspace, snapshot, onOpen }: {
             if (panel.current) panel.current.open = false
             onOpen(n)
           }}>{n}</button>
-        </li>)}</ul> : <p className="text-xs text-muted-foreground">No saved diagrams in this workspace.</p>}
+        </li>)}</ul> : <p className="text-xs text-muted-foreground">No saved diagrams in this ontology.</p>}
     </div>}
   </details>
 }

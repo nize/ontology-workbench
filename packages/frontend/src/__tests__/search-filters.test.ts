@@ -59,7 +59,7 @@ describe("advanced search URL state", () => {
   it("builds API params with paging, facets and repeated IRI filters", () => {
     const params = toSearchApiParams(
       { query: " loan ", filters: { definedBy: ["urn:a", "urn:b"], types: ["individual"] }, page: 3 },
-      { pageSize: 25, workspace: "ws", facets: true }
+      { pageSize: 25, scope: { ontology: "enterprise", workspace: "ws" }, facets: true }
     )
 
     expect(params.get("q")).toBe("loan")
@@ -69,6 +69,7 @@ describe("advanced search URL state", () => {
     expect(params.get("limit")).toBe("25")
     expect(params.get("facets")).toBe("true")
     expect(params.get("workspace")).toBe("ws")
+    expect(params.get("ontology")).toBe("enterprise")
   })
 })
 

@@ -4,8 +4,9 @@ import {
   PayloadTooLargeException
 } from '@nestjs/common';
 import type { SavedDiagram } from '@acme/shared';
+import { ontologyContext, resolveWorkspace } from '../ontologies/context.js';
 import type { GraphStore, SparqlBinding } from '../sparql/graphStore.js';
-import { DIAGRAM_STORE } from './store.js';
+import { WORKBENCH_STORE } from '../state/store.js';
 import { isSavedDiagram, MAX_SNAPSHOT_BYTES } from './snapshot.js';
 
 const PREFIX = 'PREFIX wb: <urn:ontology-workbench:diagram:>';
@@ -16,9 +17,12 @@ function key(kind: string, value: string): SparqlBinding {
   return { type: 'iri', value: `urn:ontology-workbench:${kind}:${digest}` };
 }
 
-function workspaceGraph(value: unknown = process.env.DEFAULT_WORKSPACE || '') {
-  if (typeof value !== 'string') throw new BadRequestException('Expected one workspace');
-  return key('diagram-workspace', value);
+function workspaceGraph(workspace?: string) {
+  const value = resolveWorkspace(workspace) ?? '';
+  const ontology = ontologyContext.getStore();
+  return ontology && !ontology.ownsLegacyState
+    ? key('ontology-diagram-workspace', JSON.stringify([ontology.id, value]))
+    : key('diagram-workspace', value);
 }
 
 function diagramName(value: unknown): string {
@@ -31,7 +35,7 @@ function diagramName(value: unknown): string {
 
 @Injectable()
 export class SavedDiagramsService {
-  constructor(@Inject(DIAGRAM_STORE) private readonly store: GraphStore) {}
+  constructor(@Inject(WORKBENCH_STORE) private readonly store: GraphStore) {}
 
   async list(workspace?: string): Promise<string[]> {
     const rows = await this.store.select(`${PREFIX}

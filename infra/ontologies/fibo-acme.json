@@ -1,0 +1,7 @@
+{
+  "defaultId": "fibo",
+  "ontologies": [
+    { "id": "fibo", "label": "FIBO", "repository": "fibo" },
+    { "id": "acme", "label": "ACME", "repository": "acme" }
+  ]
+}

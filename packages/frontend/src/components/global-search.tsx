@@ -1,5 +1,7 @@
 "use client"
 
+import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
+import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Search, Loader2, FileText, Box, Layers, X, SlidersHorizontal } from "lucide-react"
@@ -15,16 +17,15 @@ import { Button } from "@/components/ui/button"
 import { apiGetJson } from "@/lib/api"
 import { diagramQueryKey, fetchDiagram, DIAGRAM_QUERY_STALE_TIME_MS } from "@/hooks/use-diagram"
 import { entityQueryKey, fetchEntity, ENTITY_QUERY_STALE_TIME_MS } from "@/hooks/use-entity"
-import { readPane, readRadius, readWorkspace, updateUrlParams } from "@/lib/url-state"
+import { readPane, readRadius, updateUrlParams } from "@/lib/url-state"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 
-async function fetchSearchResults(query: string, workspace?: string, lang?: string): Promise<SearchResponse> {
+async function fetchSearchResults(query: string, scope: OntologyScope, lang?: string): Promise<SearchResponse> {
   if (!query) return { query: "", limit: 10, offset: 0, total: 0, hits: [] }
 
-  const params = new URLSearchParams()
+  const params = scopeParams(scope)
   params.set("q", query)
   params.set("limit", "10")
-  if (workspace) params.set("workspace", workspace)
   if (lang) params.set("lang", lang)
   return apiGetJson<SearchResponse>(`/search?${params.toString()}`, {
     telemetryKey: "search.global",
@@ -47,7 +48,7 @@ export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttribu
     const searchParams = useSearchParams()
     const advancedOpen = readPane(searchParams) === "search"
     const queryClient = useQueryClient()
-    const workspace = readWorkspace(searchParams)
+    const { scope } = useOntology()
     const lang = usePreferredLanguage()
     const radius = readRadius(searchParams)
     const [query, setQuery] = React.useState("")
@@ -59,8 +60,8 @@ export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttribu
     const { vocabulary } = useVocabulary()
 
     const { data, isLoading, isError, refetch } = useQuery({
-      queryKey: ["search", debouncedQuery, workspace, lang],
-      queryFn: () => fetchSearchResults(debouncedQuery, workspace, lang),
+      queryKey: ["search", debouncedQuery, scope, lang],
+      queryFn: () => fetchSearchResults(debouncedQuery, scope, lang),
       enabled: debouncedQuery.length > 0,
       staleTime: 1000 * 60, // 1 minute
     })
@@ -109,13 +110,13 @@ export const GlobalSearch = React.forwardRef<HTMLInputElement, React.HTMLAttribu
 
     const handlePrefetch = (hit: SearchHit) => {
       queryClient.prefetchQuery({
-        queryKey: entityQueryKey(hit.iri, workspace, lang),
-        queryFn: () => fetchEntity(hit.iri, workspace, lang),
+        queryKey: entityQueryKey(hit.iri, scope, lang),
+        queryFn: () => fetchEntity(hit.iri, scope, lang),
         staleTime: ENTITY_QUERY_STALE_TIME_MS
       })
       queryClient.prefetchQuery({
-        queryKey: diagramQueryKey(hit.iri, radius, workspace, lang),
-        queryFn: () => fetchDiagram(hit.iri, radius, workspace, lang),
+        queryKey: diagramQueryKey(hit.iri, radius, scope, lang),
+        queryFn: () => fetchDiagram(hit.iri, radius, scope, lang),
         staleTime: DIAGRAM_QUERY_STALE_TIME_MS
       })
     }

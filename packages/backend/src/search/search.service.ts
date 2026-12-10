@@ -12,6 +12,7 @@ import {
 } from '@acme/shared';
 import { Inject, Injectable } from '@nestjs/common';
 
+import { workspaceCacheKey } from '../ontologies/context.js';
 import type { SparqlBinding } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
 import { namespaceOf } from '../sparql/iri.js';
@@ -671,7 +672,7 @@ export class SearchService {
   }
 
   private indexKey(workspace: string | undefined, lang: string): string {
-    return `${workspace ?? 'DEFAULT'}|${lang}`;
+    return `${workspaceCacheKey(workspace)}|${lang}`;
   }
 
   private normalizeLimit(limit?: number): number {

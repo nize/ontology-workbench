@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { IndividualSummary, IndividualsPage, TypeTreeNode } from '@acme/shared';
 
+import { workspaceCacheKey } from '../ontologies/context.js';
 import { EXPLICIT_STATEMENTS, type SparqlBinding } from '../sparql/graphStore.js';
 import { GraphStoreService } from '../sparql/graphStore.service.js';
 import { individualFilter, individualMembership } from '../sparql/individuals.js';
@@ -95,12 +96,12 @@ export class TypesService {
   invalidate(workspace?: string): void {
     if (workspace) {
       for (const key of this.cache.keys()) {
-        if (key.startsWith(`${workspace}|`)) {
+        if (key.startsWith(`${workspaceCacheKey(workspace)}|`)) {
           this.cache.delete(key);
         }
       }
       for (const key of this.individualsCache.keys()) {
-        if (key.startsWith(`${workspace}|`)) {
+        if (key.startsWith(`${workspaceCacheKey(workspace)}|`)) {
           this.individualsCache.delete(key);
         }
       }
@@ -141,7 +142,7 @@ export class TypesService {
     workspace: string | undefined,
     lang: string
   ): Promise<IndividualSummary[]> {
-    const key = `${workspace ?? 'DEFAULT'}|${lang}|${classIri}`;
+    const key = `${workspaceCacheKey(workspace)}|${lang}|${classIri}`;
     const cached = this.individualsCache.get(key);
     if (cached) {
       return cached;
@@ -213,7 +214,7 @@ export class TypesService {
   }
 
   private async getMaterializedTree(workspace: string | undefined, lang: string): Promise<MaterializedTree> {
-    const key = `${workspace ?? 'DEFAULT'}|${lang}`;
+    const key = `${workspaceCacheKey(workspace)}|${lang}`;
     const cached = this.cache.get(key);
     if (cached) {
       return cached;

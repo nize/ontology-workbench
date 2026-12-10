@@ -1,5 +1,7 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
+import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import { ChevronRight, ChevronDown, Search, Diamond } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -51,7 +53,7 @@ function isExpandable(node: TypeTreeNode) {
   return node.hasChildren || (node.individualCount ?? 0) > 0
 }
 
-export function TypeNavigator({ workspace }: { workspace?: string }) {
+export function TypeNavigator({ scope }: { scope: OntologyScope }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const queryClient = useQueryClient()
@@ -59,14 +61,14 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
   const [expandedNodes, setExpandedNodes] = React.useState<Set<string>>(new Set())
   
   // We fetch the root level initially
-  const { data: rootNodes, isLoading, error, refetch } = useTypeTree(undefined, 1, workspace)
+  const { data: rootNodes, isLoading, error, refetch } = useTypeTree(undefined, 1, scope)
 
   // A non-empty filter is answered by the server over the whole hierarchy,
   // not just the branches that happen to be loaded here.
   const trimmedFilter = filter.trim()
   const isFiltering = trimmedFilter.length > 0
   const debouncedFilter = useDebounce(trimmedFilter, 250)
-  const filtered = useFilteredTypeTree(isFiltering ? debouncedFilter : "", workspace)
+  const filtered = useFilteredTypeTree(isFiltering ? debouncedFilter : "", scope)
   const isFilterPending = isFiltering && (debouncedFilter !== trimmedFilter || filtered.isFetching)
   
   // We need a way to fetch children on demand. 
@@ -182,8 +184,8 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
 
   const handleNodeHover = (iri: string) => {
     queryClient.prefetchQuery({
-      queryKey: entityQueryKey(iri, workspace, lang),
-      queryFn: () => fetchEntity(iri, workspace, lang),
+      queryKey: entityQueryKey(iri, scope, lang),
+      queryFn: () => fetchEntity(iri, scope, lang),
       staleTime: ENTITY_QUERY_STALE_TIME_MS
     })
   }
@@ -228,7 +230,7 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
         <IndividualsFetcher
           key={classIri}
           classIri={classIri}
-          workspace={workspace}
+          scope={scope}
           requestedPages={requestedIndividualPages[classIri] ?? 1}
           onLoaded={handleIndividualsLoaded}
         />
@@ -238,7 +240,7 @@ export function TypeNavigator({ workspace }: { workspace?: string }) {
         {flattenTree.length === 0 ? (
           <div className="p-4 text-sm text-muted-foreground">
             {!isFiltering
-              ? "No types available in this workspace."
+              ? "No types available in this ontology."
               : isFilterPending
                 ? "Searching..."
                 : filtered.isError
@@ -388,9 +390,8 @@ function NodeItem({
 }
 
 function ChildrenFetcher({ iri, onLoaded }: { iri: string, onLoaded: (children: TypeTreeNode[]) => void }) {
-  const searchParams = useSearchParams()
-  const workspace = searchParams.get("workspace") ?? undefined
-  const { data } = useTypeTree(iri, 1, workspace)
+  const { scope } = useOntology()
+  const { data } = useTypeTree(iri, 1, scope)
   
   React.useEffect(() => {
     if (data) {
@@ -449,17 +450,17 @@ function IndividualItem({
 // Lives outside the virtualized list so loading survives scrolling.
 function IndividualsFetcher({
   classIri,
-  workspace,
+  scope,
   requestedPages,
   onLoaded
 }: {
   classIri: string
-  workspace?: string
+  scope: OntologyScope
   requestedPages: number
   onLoaded: (classIri: string, loaded: LoadedIndividuals) => void
 }) {
   const { data, hasNextPage, isFetching, isFetchingNextPage, isError, fetchNextPage } =
-    useIndividuals(classIri, TREE_INDIVIDUALS_PAGE_SIZE, workspace)
+    useIndividuals(classIri, TREE_INDIVIDUALS_PAGE_SIZE, scope)
 
   const loadedPages = data?.pages.length ?? 0
   React.useEffect(() => {

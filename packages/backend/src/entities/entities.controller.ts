@@ -2,6 +2,7 @@ import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 
 import { normalizeLanguage } from '@acme/shared';
 
+import { resolveWorkspace } from '../ontologies/context.js';
 import { EntitiesService } from './entities.service.js';
 
 @Controller('entities')
@@ -17,7 +18,7 @@ export class EntitiesController {
     @Query('workspace') workspace?: string,
     @Query('lang') lang?: string
   ) {
-    const targetWorkspace = workspace ?? process.env.DEFAULT_WORKSPACE;
+    const targetWorkspace = resolveWorkspace(workspace);
     return this.entities.getEntityDetails(iri, targetWorkspace, normalizeLanguage(lang));
   }
 }

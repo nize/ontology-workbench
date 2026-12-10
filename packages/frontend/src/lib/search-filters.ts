@@ -1,3 +1,4 @@
+import { scopeParams, type OntologyScope } from "./ontology-scope"
 import type {
   DeprecatedFilter,
   EntityType,
@@ -102,15 +103,14 @@ export function writeAdvancedSearch(base: URLSearchParams, state: AdvancedSearch
 
 export function toSearchApiParams(
   state: AdvancedSearchState,
-  options: { pageSize: number; workspace?: string; facets?: boolean }
+  options: { pageSize: number; scope: OntologyScope; facets?: boolean }
 ): URLSearchParams {
-  const params = new URLSearchParams()
+  const params = scopeParams(options.scope)
   params.set("q", state.query.trim())
   appendFilters(params, state.filters)
   params.set("limit", String(options.pageSize))
   params.set("offset", String(state.page * options.pageSize))
   if (options.facets) params.set("facets", "true")
-  if (options.workspace) params.set("workspace", options.workspace)
   return params
 }
 

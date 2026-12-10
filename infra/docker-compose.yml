@@ -21,6 +21,8 @@ services:
     entrypoint: [ "sh", "/graphdb/init.sh" ]
     environment:
       GRAPHDB_URL: http://graphdb:7200
+      GRAPHDB_ENDPOINT: ${GRAPHDB_ENDPOINT:-}
+      WORKBENCH_GRAPHDB_ENDPOINT: ${WORKBENCH_GRAPHDB_ENDPOINT:-${DIAGRAMS_GRAPHDB_ENDPOINT:-}}
       GRAPHDB_REPO: ${GRAPHDB_REPO:-acme}
       GRAPHDB_DIAGRAMS_REPO: ${GRAPHDB_DIAGRAMS_REPO:-}
       FIXTURES_DIR: /fixtures
@@ -55,6 +57,8 @@ services:
       context: ..
       dockerfile: packages/backend/Dockerfile
     env_file: .env
+    volumes:
+      - ./ontologies:/etc/ontology-workbench/ontologies:ro
     environment:
       # GRAPHDB_ENDPOINT: ${GRAPHDB_ENDPOINT:-http://graphdb:7200/repositories/acme}
       TYPESENSE_HOST: typesense

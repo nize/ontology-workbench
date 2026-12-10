@@ -1,9 +1,8 @@
 import type { DeprecatedFilter, EntityType, PropertyKind, SearchHighlightField, SearchResponse } from '@acme/shared';
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 
+import { resolveWorkspace } from '../ontologies/context.js';
 import { SearchService } from './search.service.js';
-
-const DEFAULT_WORKSPACE = process.env.DEFAULT_WORKSPACE;
 
 const ENTITY_TYPES: readonly EntityType[] = ['class', 'property', 'individual'];
 const PROPERTY_KINDS: readonly PropertyKind[] = ['object', 'datatype', 'annotation'];
@@ -41,7 +40,7 @@ export class SearchController {
   ): Promise<SearchResponse> {
     const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
     const offset = offsetParam ? Number.parseInt(offsetParam, 10) : undefined;
-    const targetWorkspace = workspace ?? DEFAULT_WORKSPACE;
+    const targetWorkspace = resolveWorkspace(workspace);
     const deprecated = DEPRECATED.find((value) => value === deprecatedParam?.toLowerCase());
 
     return this.searchService.search(typeof query === 'string' ? query : '', {

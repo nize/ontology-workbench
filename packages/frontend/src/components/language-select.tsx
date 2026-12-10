@@ -1,5 +1,6 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
 import { Languages } from "lucide-react"
 
@@ -12,13 +13,13 @@ import {
 import { cn } from "@/lib/utils"
 
 /** Picks the language labels and definitions are shown in. Options come from the content. */
-export function LanguageSelect({ workspace, className }: { workspace?: string; className?: string }) {
+export function LanguageSelect({ scope, className }: { scope: OntologyScope; className?: string }) {
   const lang = usePreferredLanguage()
-  const { data } = useAvailableLanguages(workspace)
+  const { data } = useAvailableLanguages(scope)
 
   const options = React.useMemo(() => {
     const tags = data?.languages.map((item) => item.tag) ?? [data?.default ?? "en"]
-    // Keep a stored choice selectable even if this workspace has no literals in it.
+    // Keep a stored choice selectable even if this scope has no literals in it.
     if (!tags.includes(lang)) tags.push(lang)
     return tags.map((tag) => ({ tag, name: languageDisplayName(tag) }))
   }, [data, lang])

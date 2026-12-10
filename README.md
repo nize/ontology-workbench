@@ -7,7 +7,7 @@ Three-pane web app for searching, browsing, and visualizing an OWL2 ontology sto
 - Type hierarchy navigator (left)
 - Diagram or search results in the center
 - Entity details (right)
-- Workspace-aware ontology browsing and named diagrams saved in a separate graph repository
+- A curated ontology picker with shareable links, workspace-aware browsing, and named diagrams in one shared workbench repository
 
 ## Req discussions
 https://chatgpt.com/c/68f60331-dfa0-8332-8fc4-7d8645e90403 (not needed for development, and not accessible)
@@ -38,6 +38,10 @@ Run backend & infra in Docker, but frontend locally for HMR.
 - **Backend**: `cd packages/backend && cp .env.example .env && pnpm i && pnpm start:dev`
 - **Frontend**: `cd packages/frontend && cp .env.example .env && pnpm i && pnpm dev`
 - Ensure GraphDB, Typesense/Meili, and Redis are running per `infra/docker-compose.yml`.
+
+## Curated ontologies
+
+See [Configuring curated ontologies](docs/ONTOLOGIES.md) to enable the picker for existing GraphDB repositories, select a default and preserve saved diagrams. The [example catalog](infra/ontologies/fibo-acme.json) opens FIBO by default and also offers ACME.
 
 ## Deploying
 

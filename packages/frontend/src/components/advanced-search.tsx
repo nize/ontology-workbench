@@ -1,5 +1,7 @@
 "use client"
 
+import type { OntologyScope } from "@/lib/ontology-scope"
+import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -69,8 +71,8 @@ const FIELD_LABELS: Record<SearchHighlightField, string> = {
   comment: "Descriptions",
 }
 
-async function fetchAdvancedSearch(state: AdvancedSearchState, workspace?: string, lang?: string): Promise<SearchResponse> {
-  const params = toSearchApiParams(state, { pageSize: PAGE_SIZE, workspace, facets: true })
+async function fetchAdvancedSearch(state: AdvancedSearchState, scope: OntologyScope, lang?: string): Promise<SearchResponse> {
+  const params = toSearchApiParams(state, { pageSize: PAGE_SIZE, scope, facets: true })
   if (lang) params.set("lang", lang)
   return apiGetJson<SearchResponse>(`/search?${params.toString()}`, { telemetryKey: "search.advanced" })
 }
@@ -86,7 +88,8 @@ const TypeIcon = ({ type }: { type: EntityType }) => {
   }
 }
 
-export function AdvancedSearch({ workspace }: { workspace?: string }) {
+export function AdvancedSearch() {
+  const { scope } = useOntology()
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -128,8 +131,8 @@ export function AdvancedSearch({ workspace }: { workspace?: string }) {
 
   const lang = usePreferredLanguage()
   const { data, isFetching, isError, refetch } = useQuery({
-    queryKey: ["search", "advanced", state, workspace, lang],
-    queryFn: () => fetchAdvancedSearch(state, workspace, lang),
+    queryKey: ["search", "advanced", state, scope, lang],
+    queryFn: () => fetchAdvancedSearch(state, scope, lang),
     placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
   })
@@ -158,12 +161,12 @@ export function AdvancedSearch({ workspace }: { workspace?: string }) {
 
   const prefetchHit = (hit: SearchHit) => {
     queryClient.prefetchQuery({
-      queryKey: entityQueryKey(hit.iri, workspace, lang),
-      queryFn: () => fetchEntity(hit.iri, workspace, lang),
+      queryKey: entityQueryKey(hit.iri, scope, lang),
+      queryFn: () => fetchEntity(hit.iri, scope, lang),
     })
     queryClient.prefetchQuery({
-      queryKey: diagramQueryKey(hit.iri, radius, workspace, lang),
-      queryFn: () => fetchDiagram(hit.iri, radius, workspace, lang),
+      queryKey: diagramQueryKey(hit.iri, radius, scope, lang),
+      queryFn: () => fetchDiagram(hit.iri, radius, scope, lang),
     })
   }
 

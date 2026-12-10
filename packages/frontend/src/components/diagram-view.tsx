@@ -1,5 +1,7 @@
 "use client"
 
+import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
+import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -18,7 +20,8 @@ import { DiagramCanvas, type CanvasHandle } from "./diagram-canvas"
 import { DiagramLibrary } from "./diagram-library"
 import { OverviewHighlights, OverviewMethodPicker, overviewMethods } from "./overview-controls"
 
-export function DiagramView({ workspace }: { workspace?: string }) {
+export function DiagramView() {
+  const { scope } = useOntology()
   const params = useSearchParams()
   const router = useRouter()
   const iri = readCenter(params) ?? ""
@@ -30,14 +33,18 @@ export function DiagramView({ workspace }: { workspace?: string }) {
   const lang = usePreferredLanguage()
   const client = useQueryClient()
   const [openError, setOpenError] = React.useState("")
+  const mounted = React.useRef(false)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [reload, bumpReload] = React.useReducer(n => n + 1, 0)
-  const overviewParams = new URLSearchParams({ lang, method })
-  if (workspace) overviewParams.set("workspace", workspace)
-  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, workspace, lang) : ["overview", workspace, lang, method],
-    queryFn: () => iri ? fetchDiagram(iri, radius, workspace, lang) :
+  const overviewParams = scopeParams(scope, { lang, method })
+  const model = useQuery({ queryKey: iri ? diagramQueryKey(iri, radius, scope, lang) : ["overview", scope, lang, method],
+    queryFn: () => iri ? fetchDiagram(iri, radius, scope, lang) :
       apiGetJson<DiagramResponse>(`/diagram/overview?${overviewParams}`, { telemetryKey: "diagram.overview" }), enabled: !name, staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
-  const stored = useQuery({ queryKey: ["saved-diagram", workspace, name],
-    queryFn: () => loadDiagram(name!, workspace), enabled: !!name, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false })
+  const stored = useQuery({ queryKey: ["saved-diagram", scope, name],
+    queryFn: () => loadDiagram(name!, scope), enabled: !!name, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false })
   const graph = name ? stored.data?.graph : model.data
   function go(updates: Record<string, string | undefined | null>) {
     router.push(`?${updateUrlParams(params, updates)}`, { scroll: false })
@@ -45,7 +52,9 @@ export function DiagramView({ workspace }: { workspace?: string }) {
   async function open(n: string) {
     setOpenError("")
     try {
-      await client.fetchQuery({ queryKey: ["saved-diagram", workspace, n], queryFn: () => loadDiagram(n, workspace), staleTime: 0 })
+      await client.fetchQuery({ queryKey: ["saved-diagram", scope, n], queryFn: () => loadDiagram(n, scope), staleTime: 0 })
+      // A slow read from the previous ontology must not navigate away from the newly opened one.
+      if (!mounted.current) return
       if (n === name) bumpReload()
       else go({ drawing: n, center: null, entity: null, overview: null, radius: null, details: "off" })
     } catch { setOpenError(`Could not open “${n}”. Please retry.`) }
@@ -58,7 +67,7 @@ export function DiagramView({ workspace }: { workspace?: string }) {
     return <section className="flex h-full flex-col rounded-md border">
       <header className="flex items-center justify-end gap-2 border-b px-3 py-2">
         {picker ?? <button className="diagram-menu-trigger" onClick={overview}><Network /> Overview</button>}
-        <DiagramLibrary workspace={workspace} onOpen={open} />
+        <DiagramLibrary scope={scope} onOpen={open} />
       </header>
       {openError && <p role="alert">{openError}</p>}
       <div role="status" className="m-auto p-4 text-sm">
@@ -66,8 +75,8 @@ export function DiagramView({ workspace }: { workspace?: string }) {
       </div>
     </section>
   }
-  return <><DiagramEditor key={JSON.stringify([workspace, iri, radius, name, lang, reload, liveOverview ? method : null])}
-    initial={graph} saved={name ? stored.data : undefined} name={name} workspace={workspace} lang={lang}
+  return <><DiagramEditor key={JSON.stringify([scope, iri, radius, name, lang, reload, liveOverview ? method : null])}
+    initial={graph} saved={name ? stored.data : undefined} name={name} scope={scope} lang={lang}
     selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview} methodPicker={picker}
     select={entity => go({ entity, details: "on", ...(iri ? { center: iri } : name ? {} : { overview: "1" }) })}
     focus={entity => go({ center: entity, entity, pane: "diagram", details: "on", drawing: null, overview: null })}
@@ -76,11 +85,11 @@ export function DiagramView({ workspace }: { workspace?: string }) {
 }
 
 interface EditorProps {
-  initial: DiagramResponse; saved?: SavedDiagram; name?: string; workspace?: string; lang: string; selected?: string
+  initial: DiagramResponse; saved?: SavedDiagram; name?: string; scope: OntologyScope; lang: string; selected?: string
   methodPicker: React.ReactNode
   open(name: string): void; overview(): void; select(iri: string): void; focus(iri: string): void; radius(r: number): void
 }
-function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, overview, methodPicker, select, focus, radius }: EditorProps) {
+function DiagramEditor({ initial, saved, name, scope, lang, selected, open, overview, methodPicker, select, focus, radius }: EditorProps) {
   const { t } = useVocabulary()
   const [graph, setGraph] = React.useState(initial)
   const [hidden, setHidden] = React.useState(() => new Set(saved?.hiddenIds))
@@ -89,7 +98,7 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
   const [busy, setBusy] = React.useState(new Set<string>())
   const [error, setError] = React.useState("")
   const [options, setOptions] = React.useState<ViewOptions>(saved?.options ?? { cardinalities: true, uml: false })
-  const [defaults, storePreferences] = useRelationshipPreferences(workspace)
+  const [defaults, storePreferences] = useRelationshipPreferences(scope)
   const [localPrefs, setLocalPrefs] = React.useState(saved?.layoutPreferences)
   const preferences = localPrefs ?? defaults
   const canvas = React.useRef<CanvasHandle>(null)
@@ -107,8 +116,8 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
     setBusy(prev => new Set(prev).add(node.id))
     setError("")
     try {
-      const addition = await client.fetchQuery({ queryKey: diagramQueryKey(node.iri, 1, workspace, lang),
-        queryFn: () => fetchDiagram(node.iri, 1, workspace, lang), staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
+      const addition = await client.fetchQuery({ queryKey: diagramQueryKey(node.iri, 1, scope, lang),
+        queryFn: () => fetchDiagram(node.iri, 1, scope, lang), staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
       setGraph(prev => mergeNeighborhood(prev, addition))
       setExpanded(prev => new Set(prev).add(node.id))
     } catch { setError(`Could not add neighbors of ${node.label}. Use Add neighbors to retry.`) }
@@ -155,7 +164,7 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
             </details>
           </div>
         </details>
-        <DiagramLibrary workspace={workspace} name={name} snapshot={snapshot} onOpen={open} />
+        <DiagramLibrary scope={scope} name={name} snapshot={snapshot} onOpen={open} />
       </div>
     </header>
     {graph.overviewMethod === "pitch" && <OverviewHighlights {...visible} select={select} />}
@@ -164,7 +173,7 @@ function DiagramEditor({ initial, saved, name, workspace, lang, selected, open, 
       busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
     <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-      <span>{!graph.center && !graph.nodes.length ? "This workspace contains no named classes."
+      <span>{!graph.center && !graph.nodes.length ? "This ontology contains no named classes."
         : !graph.center ? overviewMethods[graph.overviewMethod ?? "hubs"].description
         : graph.truncated ? "Neighborhood limited. Expand individual nodes to explore further." :
           !graph.edges.length ? "No relationships found for this entity." : "Select a node for details. Drag to move it."}</span>

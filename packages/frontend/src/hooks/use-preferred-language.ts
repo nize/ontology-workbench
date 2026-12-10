@@ -1,5 +1,6 @@
 "use client"
 
+import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
 import { useQuery } from "@tanstack/react-query"
 import { DEFAULT_LANGUAGE, LanguagesResponse, normalizeLanguage } from "@acme/shared"
@@ -55,19 +56,17 @@ export function usePreferredLanguage(): string {
   )
 }
 
-export function languagesQueryKey(workspace?: string) {
-  return ["languages", workspace] as const
+export function languagesQueryKey(scope: OntologyScope) {
+  return ["languages", scope] as const
 }
 
-/** Language tags that occur on labels and definitions in the workspace. */
-export function useAvailableLanguages(workspace?: string) {
+/** Language tags that occur on labels and definitions in the selected ontology. */
+export function useAvailableLanguages(scope: OntologyScope) {
   return useQuery({
-    queryKey: languagesQueryKey(workspace),
+    queryKey: languagesQueryKey(scope),
     queryFn: () => {
-      const params = new URLSearchParams()
-      if (workspace) params.set("workspace", workspace)
-      const query = params.toString()
-      return apiGetJson<LanguagesResponse>(`/languages${query ? `?${query}` : ""}`, {
+      const params = scopeParams(scope)
+      return apiGetJson<LanguagesResponse>(`/languages?${params}`, {
         telemetryKey: "languages",
         silentErrorToast: true
       })

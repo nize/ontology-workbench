@@ -1,9 +1,8 @@
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 import type { LanguagesResponse } from '@acme/shared';
 
+import { resolveWorkspace } from '../ontologies/context.js';
 import { LanguagesService } from './languages.service.js';
-
-const DEFAULT_WORKSPACE = process.env.DEFAULT_WORKSPACE;
 
 /** `GET /languages` — the language tags the UI can offer as a preferred language. */
 @Controller('languages')
@@ -12,6 +11,6 @@ export class LanguagesController {
 
   @Get()
   getLanguages(@Query('workspace') workspace?: string): Promise<LanguagesResponse> {
-    return this.languages.getLanguages(workspace ?? DEFAULT_WORKSPACE);
+    return this.languages.getLanguages(resolveWorkspace(workspace));
   }
 }
