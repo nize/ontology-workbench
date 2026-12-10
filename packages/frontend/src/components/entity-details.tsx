@@ -89,18 +89,34 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   restrictions.sort((a, b) => a.property.localeCompare(b.property) || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
   const properties = [...(entity.properties ?? [])].sort((a, b) => a.property.localeCompare(b.property)
     || Number(!!a.inheritedFrom) - Number(!!b.inheritedFrom))
-  const sources = new Set<string>()
-  for (const item of [...properties, ...restrictions, ...(entity.annotations ?? []).flatMap(a => a.values)]) {
-    if (item.inheritedFrom) sources.add(item.inheritedFrom)
-  }
   const ancestors = new Map(entity.ancestors?.map(a => [a.iri, a]))
   const sourceName = (iri: string) => ancestors.get(iri)?.label || iriDisplayName(iri)
-  const orderedSources = [...sources].sort((a, b) =>
-    (ancestors.get(a)?.distance ?? Infinity) - (ancestors.get(b)?.distance ?? Infinity)
-    || sourceName(a).localeCompare(sourceName(b)) || a.localeCompare(b))
-  const renderAnnotations = (source?: string) => {
+  function renderValues<T extends { inheritedFrom?: string }>(
+    items: T[], render: (values: T[]) => React.ReactNode
+  ) {
+    const groups = groupBy(items, item => item.inheritedFrom)
+    const direct = groups.get(undefined)
+    const sources = [...groups.keys()].filter((s): s is string => !!s).sort((a, b) =>
+      (ancestors.get(a)?.distance ?? Infinity) - (ancestors.get(b)?.distance ?? Infinity)
+      || sourceName(a).localeCompare(sourceName(b)) || a.localeCompare(b))
+    return <>
+      {direct && render(direct)}
+      {sources.map(source => (
+        <details key={JSON.stringify([iri, source])} className="mt-1 text-sm">
+          <summary className="cursor-pointer text-muted-foreground" title={source}>
+            Inherited from {sourceName(source)}
+          </summary>
+          <div className="ml-2 mt-1 space-y-1 border-l pl-3">
+            {render(groups.get(source)!)}
+            <button type="button" className="text-xs text-primary hover:underline"
+              onClick={() => inspectOrigin(source)}>View {sourceName(source)} details</button>
+          </div>
+        </details>
+      ))}
+    </>
+  }
+  const renderAnnotations = () => {
     const annotationFields = (entity.annotations ?? [])
-      .map(a => ({ ...a, values: a.values.filter(v => v.inheritedFrom === source) }))
       .filter(a => a.values.length > 0)
       .filter(({ predicate }) => !omitRepeatedLabel || (
         predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
@@ -110,9 +126,9 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       .map(({ predicate, label, values }) => {
         const name = iriDisplayName(predicate)
         const title = label || (plain ? plainAttributeName(name) : name)
-        const content = (
+        const content = renderValues(values, terms => (
           <ul className="space-y-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {values.map((term) => (
+            {terms.map((term) => (
               <li key={JSON.stringify(term)} className="whitespace-pre-wrap">
                 {term.language && <Badge variant="outline" className="mr-2">{term.language}</Badge>}
                 {term.type === "iri" && /^https?:\/\//i.test(term.value)
@@ -121,7 +137,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
               </li>
             ))}
           </ul>
-        )
+        ))
         return plain ? (
           <Section key={predicate} title={<span title={predicate}>{title}</span>}>{content}</Section>
         ) : (
@@ -137,44 +153,6 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
         <div className="space-y-3">{annotationFields}</div>
       </Section>
     )
-  }
-  const renderProperties = (source?: string) => {
-    const items = properties.filter(p => p.inheritedFrom === source)
-    const rules = restrictions.filter(r => r.inheritedFrom === source)
-    return <>
-      {items.length > 0 && (
-        <Section title="Properties">
-          <ul className="space-y-2 text-sm">
-            {items.map((p) => (
-              <li key={JSON.stringify(p)}>
-                <button type="button" className="text-primary hover:underline" onClick={() => navigateToEntity(p.property)}>
-                  {iriDisplayName(p.property)}
-                </button>
-                {p.range && <span className="ml-1">{p.datatype
-                  ? datatypeText(p.range, plain)
-                  : <EntityChip iri={p.range} onClick={() => navigateToEntity(p.range!)} />}</span>}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      {/* Restrictions */}
-      {rules.length > 0 && (
-        <Section title={t("restrictions")}>
-          <div className="space-y-3">
-            {rules.map((r, i) => (
-              <RestrictionItem
-                key={i}
-                restriction={r}
-                plain={vocabulary === "plain"}
-                onNavigate={navigateToEntity}
-              />
-            ))}
-          </div>
-        </Section>
-      )}
-    </>
   }
 
   return (
@@ -247,20 +225,41 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
           </Section>
         )}
 
-        {renderProperties()}
-        {orderedSources.map(source => (
-          <details key={JSON.stringify([entity.iri, source])} className="rounded-md border px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium" title={source}>
-              Inherited from {sourceName(source)}
-            </summary>
-            <div className="mt-3 space-y-4">
-              {renderAnnotations(source)}
-              {renderProperties(source)}
-              <button type="button" className="text-sm text-primary hover:underline"
-                onClick={() => inspectOrigin(source)}>View {sourceName(source)} details</button>
+        {properties.length > 0 && (
+          <Section title="Properties">
+            <ul className="space-y-2 text-sm">
+              {[...groupBy(properties, p => p.property)].map(([property, declarations]) => (
+                <li key={property}>
+                  <button type="button" className="text-primary hover:underline" onClick={() => navigateToEntity(property)}>
+                    {iriDisplayName(property)}
+                  </button>
+                  {renderValues(declarations, rows => rows.map(p => p.range && (
+                    <span key={JSON.stringify(p)} className="ml-1">{p.datatype
+                      ? datatypeText(p.range, plain)
+                      : <EntityChip iri={p.range} onClick={() => navigateToEntity(p.range!)} />}</span>
+                  )))}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {restrictions.length > 0 && (
+          <Section title={t("restrictions")}>
+            <div className="space-y-3">
+              {[...groupBy(restrictions, r => r.property)].map(([property, rules]) => (
+                <div key={property}>
+                  <button type="button" className="text-sm text-primary hover:underline" onClick={() => navigateToEntity(property)}>
+                    {iriDisplayName(property)}
+                  </button>
+                  {renderValues(rules, rows => rows.map(r => (
+                    <RestrictionItem key={JSON.stringify(r)} restriction={r} plain={plain} onNavigate={navigateToEntity} />
+                  )))}
+                </div>
+              ))}
             </div>
-          </details>
-        ))}
+          </Section>
+        )}
 
         {/* Individuals (for classes) */}
         {entity.type === 'class' && (
@@ -281,6 +280,17 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       </div>
     </div>
   )
+}
+
+function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>()
+  for (const item of items) {
+    const key = keyOf(item)
+    const group = groups.get(key)
+    if (group) group.push(item)
+    else groups.set(key, [item])
+  }
+  return groups
 }
 
 const PANEL_INDIVIDUALS_PAGE_SIZE = 25
@@ -396,7 +406,7 @@ function RestrictionItem({
   plain: boolean;
   onNavigate: (iri: string) => void 
 }) {
-  const propertyLabel = iriDisplayName(restriction.property)
+
 
   let content: React.ReactNode
 
@@ -432,13 +442,7 @@ function RestrictionItem({
 
   return (
     <div className={`text-sm border rounded-md p-2 ${restriction.inheritedFrom ? "border-dashed bg-muted/30" : "bg-card"}`}>
-      <div className="font-medium mb-1 flex items-center gap-1">
-        <span 
-          className="cursor-pointer hover:underline text-primary"
-          onClick={() => onNavigate(restriction.property)}
-        >
-          {propertyLabel}
-        </span>
+      <div className="font-medium">
         {!plain && (
           <span className="text-muted-foreground text-xs">
             ({restriction.kind})
