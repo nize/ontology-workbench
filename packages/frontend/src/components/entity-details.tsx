@@ -88,6 +88,15 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   const relationships = entityRelationships(entity)
   const ancestors = new Map(entity.ancestors?.map(a => [a.iri, a]))
   const sourceName = (iri: string) => ancestors.get(iri)?.label || iriDisplayName(iri)
+  const originLink = (source: string) => (
+    <button type="button" title={source} onClick={() => inspectOrigin(source)}
+      className="block rounded-sm text-left text-xs text-muted-foreground [&:hover>span]:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+      Inherited from{" "}
+      <span className="font-medium text-blue-700 underline underline-offset-2 dark:text-blue-300">
+        {sourceName(source)}
+      </span>
+    </button>
+  )
   const directParents = entity.superclasses
   function renderValues<T extends { inheritedFrom?: string }>(
     items: T[], field: string, render: (value: T) => React.ReactNode
@@ -97,9 +106,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       const source = item.inheritedFrom
       return <div key={JSON.stringify(item)}>
         {render(item)}
-        {source && <button type="button" title={source}
-          className="block text-xs text-muted-foreground hover:underline"
-          onClick={() => inspectOrigin(source)}>Inherited from {sourceName(source)}</button>}
+        {source && originLink(source)}
       </div>
     }
     return <>
@@ -131,8 +138,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
         </div>
         {facts.restrictions.map(r => <RestrictionItem key={JSON.stringify(r)} restriction={r}
           plain={plain} onNavigate={navigateToEntity} />)}
-        {source && <button type="button" title={source} className="block text-xs text-muted-foreground hover:underline"
-          onClick={() => inspectOrigin(source)}>Inherited from {sourceName(source)}</button>}
+        {source && originLink(source)}
       </div>
     }
     return <li key={JSON.stringify([iri, row.property])} className="space-y-1 rounded-md border p-2 text-sm">
