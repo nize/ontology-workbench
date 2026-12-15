@@ -95,6 +95,9 @@ describe('DiagramService', () => {
     const parent = byIri.get('http://acme.example/ontology#Account')!;
     const loan = byIri.get(LOAN_IRI)!;
     const subclass = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+    expect(loan.superclasses).toContain(parent.iri);
+    expect(child.superclasses).toContain(loan.iri);
+    expect(child.superclasses).not.toContain(parent.iri);
     expect(diagram.edges).toEqual(expect.arrayContaining([
       expect.objectContaining({ source: child.id, target: loan.id, kind: 'subClassOf', property: subclass }),
       expect.objectContaining({ source: loan.id, target: parent.id, kind: 'subClassOf', property: subclass }),
@@ -105,6 +108,18 @@ describe('DiagramService', () => {
       label: 'account number', value: 'string', kind: 'exact', cardinality: 1, inheritedFrom: parent.iri
     }));
     expect(diagram.nodes.some((n) => n.iri.startsWith('urn:blank:'))).toBe(false);
+  });
+
+  it('previews the same distinct neighbors as opening boundary classes and individuals', async () => {
+    const source = await service.getDiagram(LOAN_123_IRI, 1, WORKSPACE_IRI);
+    for (const node of source.nodes) {
+      const oneStep = await service.getDiagram(node.iri, 1, WORKSPACE_IRI);
+      const { direct, inherited } = node.neighbors!;
+      expect([...direct, ...inherited].sort()).toEqual(oneStep.nodes.filter(n => !n.isCenter).map(n => n.id).sort());
+      const directIds = new Set(oneStep.edges.filter(e => !e.inheritedFrom)
+        .map(e => e.source === node.id ? e.target : e.source).filter(id => id !== node.id));
+      expect(new Set(direct)).toEqual(directIds);
+    }
   });
 
   it('reads named individuals from an explicit OWL enumeration', async () => {
@@ -225,5 +240,8 @@ describe('DiagramService', () => {
     expect(diagram.truncated).toBe(true);
     expect(diagram.edges.length).toBe(1);
     expect(diagram.nodes.length).toBe(2);
+    expect(diagram.nodes.find(n => n.isCenter)?.neighbors).toEqual({
+      direct: [diagram.nodes.find(n => !n.isCenter)!.id], inherited: []
+    });
   });
 });

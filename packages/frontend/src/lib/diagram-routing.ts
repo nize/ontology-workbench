@@ -2,9 +2,10 @@ import type { LayoutBox, LayoutEdge, Point } from './diagram-layout'
 import { relationshipDirection, type LayoutPreferences } from './relationship-preferences'
 
 type Side = 'north' | 'east' | 'south' | 'west'
-type Rect = { left: number; top: number; right: number; bottom: number }
+type Rect = { left: number; top: number; right: number; bottom: number; id?: string }
 type Port = { box: LayoutBox; side: Side; opposite: number; index: number; count: number }
 export interface RoutedEdge { path: string; label: Point; cardinality?: Point }
+export const LABEL_LINE_HEIGHT = 14
 
 const clearance = 8
 const stub = 16
@@ -148,23 +149,67 @@ function overlaps(a: Rect, b: Rect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-function positionLabel(points: readonly Point[], text: string, obstacles: Rect[], nearTarget = false) {
-  const width = Math.min(174, text.length * 6 + 12), height = 18
+// On a wide hierarchy, join the two columns to one vertical line. Keep each
+// label on its own horizontal branch. Dragging a node into this corridor
+// automatically falls back to the obstacle router.
+function hierarchyBranch(source: Port, target: Port, obstacles: Rect[]) {
+  const [hub, leaf] = source.box.isCenter ? [source, target] : [target, source]
+  if (!hub.box.isCenter || hub.count < 4 || leaf.count !== 1 || (hub.side !== 'north' && hub.side !== 'south')) return
+  const trunk = portPoint({ ...hub, count: 1, index: 0 }).point
+  const side = center(leaf.box).x < trunk.x ? 'east' : 'west'
+  const end = portPoint({ ...leaf, side }).point
+  if (Math.abs(end.x - trunk.x) < 90) return
+  const joint = { x: trunk.x, y: end.y }
+  const others = obstacles.filter(r => r.id !== hub.box.id && r.id !== leaf.box.id)
+  if (hits(trunk, joint, others) || hits(joint, end, others)) return
+  const points = hub === source ? [trunk, joint, end] : [end, joint, trunk]
+  return { path: `M${xy(points[0])} L${xy(joint)} L${xy(points[2])}`, points: [joint, end] }
+}
+
+function positionLabel(points: readonly Point[], text: string, obstacles: Rect[],
+  { nearTarget, lines, shared }: { nearTarget?: boolean; lines?: string[]; shared?: boolean } = {}) {
+  const width = lines ? Math.max(...lines.map(line => line.length)) * 6 + 12 : Math.min(174, text.length * 6 + 12)
+  const height = (lines?.length ?? 1) * LABEL_LINE_HEIGHT + 4
   const target = points[points.length - 1]
+  const dx = target.x - points[0].x
+  const inset = width / 2 + clearance + 2
+  // Keep the far end of a shared horizontal gap free for shorter labels.
+  const preferredX = shared ? points[0].x + Math.sign(dx) * Math.min(Math.abs(dx) / 2, inset) : points[0].x + dx / 2
   let best: { score: number; point: Point; rect: Rect } | undefined
+  const consider = (point: Point, placement: number) => {
+    const rect = { left: point.x - width / 2, right: point.x + width / 2, top: point.y - height / 2, bottom: point.y + height / 2 }
+    // A card covers the text completely. Avoid cards even when this leaves
+    // less room to separate neighboring labels on a dense diagram.
+    const collisions = obstacles.reduce((n, r) => overlaps(rect, r) ? n + (r.id ? obstacles.length : 1) : n, 0)
+    const score = collisions * 10000 + placement
+    if (!best || score < best.score) best = { score, rect, point }
+    return collisions
+  }
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i]
     const horizontal = a.y === b.y
     const fractions = [0.5, 0.3, 0.7]
+    if (!nearTarget && a.x !== b.x && Math.abs(dx) > 2 * inset) {
+      for (const x of [points[0].x + Math.sign(dx) * inset, target.x - Math.sign(dx) * inset]) {
+        const fraction = (x - a.x) / (b.x - a.x)
+        if (fraction > 0 && fraction < 1) fractions.push(fraction)
+      }
+    }
     if (nearTarget && b === target) fractions.push(Math.max(0, 1 - 30 / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))))
     for (const fraction of fractions) {
       const point = { x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y) }
-      const rect = { left: point.x - width / 2, right: point.x + width / 2, top: point.y - height / 2, bottom: point.y + height / 2 }
-      const collisions = obstacles.reduce((n, r) => n + Number(overlaps(rect, r)), 0)
       const placement = nearTarget ? Math.abs(Math.hypot(point.x - target.x, point.y - target.y) - 30)
+        : lines ? Math.abs(point.x - preferredX) + Math.abs(point.y - (points[0].y + target.y) / 2)
+        : shared && Math.abs(dx) > 2 * inset ? Math.abs(point.x - target.x) + Math.abs(point.y - target.y)
         : Math.abs(fraction - 0.5) * 12 - Math.min(250, length(a, b)) - (horizontal ? 16 : 0)
-      const score = collisions * 10000 + placement
-      if (!best || score < best.score) best = { score, rect, point }
+      if (consider(point, placement)) {
+        // A label may no longer fit between two hand-positioned cards.
+        // Try either side of the line before accepting an overlap.
+        for (const sign of [-1, 1]) {
+          consider({ x: point.x, y: point.y + sign * (height / 2 + 6) }, placement + 300)
+          if (lines) consider({ x: point.x + sign * (width / 2 + 6), y: point.y }, placement + 300)
+        }
+      }
     }
   }
   if (!best) return points[0]
@@ -205,11 +250,19 @@ export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly L
     list.sort((a, b) => a.opposite - b.opposite)
     list.forEach((port, i) => { port.index = i; port.count = list.length })
   }
+  // Reserve space for the tall path descriptions before placing short labels.
+  connections.sort((a, b) => (b.edge.labelLines?.length ?? 0) - (a.edge.labelLines?.length ?? 0))
   return Object.fromEntries(connections.map(({ edge, source, target }) => {
-    const curve = style === 'graph' ? graphCurve(source, target, obstacles) : undefined
+    const branch = style === 'graph' && (edge.kind === 'subClassOf' || edge.kind === 'instanceOf')
+      ? hierarchyBranch(source, target, obstacles) : undefined
+    const curve = branch ?? (style === 'graph' ? graphCurve(source, target, obstacles) : undefined)
     const points = curve?.points ?? route(source, target, obstacles)
     const path = curve?.path ?? points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xy(p)}`).join(' ')
-    const cardinality = edge.cardinalityLabel ? positionLabel(points, edge.cardinalityLabel, labelObstacles, true) : undefined
-    return [edge.id, { path, label: positionLabel(points, edge.label ?? '', labelObstacles), cardinality }]
+    const cardinality = edge.cardinalityLabel ? positionLabel(points, edge.cardinalityLabel, labelObstacles, { nearTarget: true }) : undefined
+    // On a fan of incoming links the free space is at the source end.
+    const reverse = !branch && target.count > source.count && !edge.labelLines
+    const label = positionLabel(reverse ? [...points].reverse() : points, edge.label ?? '', labelObstacles,
+      { lines: edge.labelLines, shared: !branch && (reverse ? target : source).count > 1 })
+    return [edge.id, { path, label, cardinality }]
   }))
 }

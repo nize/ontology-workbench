@@ -62,6 +62,52 @@ describe("applyHiddenNodes", () => {
     expect(result.derivedEdges).toEqual([])
   })
 
+  it("uses any visible directed subclass path, ignoring cycles, reverse and unrelated links", () => {
+    const sub = (from: string, to: string): DiagramEdge => ({ ...edge(from, to, "parent"), kind: "subClassOf" })
+    const inherited = { ...edge("child", "value", "p"), inheritedFrom: node("owner").iri }
+    const data = diagram(["child", "a", "b", "owner", "value"].map(id => node(id, id === "child")), [
+      inherited, sub("child", "a"), sub("a", "child"), sub("owner", "a"), edge("a", "owner", "other"),
+      sub("child", "b"), sub("b", "owner"),
+    ])
+    expect(applyHiddenNodes(data, new Set(["b"])).edges).toContainEqual(inherited)
+    const complete = applyHiddenNodes(data, new Set(["a"]), { showInherited: false })
+    expect(complete.edges.filter(e => e.property === "p")).toMatchObject([{ source: "owner", target: "value" }])
+    expect(complete.nodes.map(n => n.id)).toContain("value")
+  })
+
+  it("prunes only endpoints isolated by a filter and leaves manual visibility unchanged", () => {
+    const data = diagram([node("a", true), node("h"), node("b"), node("c"), node("alone")], [
+      edge("a", "h", "p"), edge("h", "b", "q"), { ...edge("c", "a", "r"), inheritedFrom: "urn:owner" },
+    ])
+    const hidden = new Set(["h"])
+    const ids = (showInherited: boolean, showIndirect: boolean) =>
+      applyHiddenNodes(data, hidden, { showInherited, showIndirect }).nodes.map(n => n.id)
+    expect(ids(false, true)).toEqual(["a", "b", "alone"])
+    expect(ids(true, false)).toEqual(["a", "c", "alone"])
+    expect(ids(false, false)).toEqual(["a", "alone"])
+    expect(ids(true, true)).toEqual(["a", "b", "c", "alone"])
+    expect([...hidden]).toEqual(["h"])
+  })
+
+  it("filters a multi-hop path that depends on an inherited relationship", () => {
+    const data = diagram([node("a", true), node("h"), node("b")], [
+      edge("a", "h", "p"), { ...edge("h", "b", "q"), inheritedFrom: "urn:owner" },
+    ])
+    const view = applyHiddenNodes(data, new Set(["h"]), { showInherited: false })
+    expect(view.derivedEdges).toEqual([])
+    expect(view.nodes.map(n => n.id)).toEqual(["a"])
+  })
+
+  it("keeps all hidden routes to the same superclass in the short link's tooltip", () => {
+    const sub = (from: string, to: string): DiagramEdge => ({ ...edge(from, to, "subclass of"), kind: "subClassOf" })
+    const data = diagram([node("a", true), node("h1"), node("h2"), node("b")], [
+      sub("a", "h1"), sub("h1", "b"), sub("a", "h2"), sub("h2", "b"),
+    ])
+    const view = applyHiddenNodes(data, new Set(["h1", "h2"]))
+    expect(view.derivedEdges).toMatchObject([{ properties: ["subclass of"], via: [] }])
+    expect(view.derivedEdges[0].tooltip).toBe("subclass of → H1 → subclass of\nsubclass of → H2 → subclass of")
+  })
+
   it("turns a path through a hidden intermediate node into a derived edge", () => {
     const data = diagram(
       [node("a", true), node("h"), node("b")],

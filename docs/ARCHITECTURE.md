@@ -26,9 +26,17 @@ A workspace selects a named graph within the selected ontology repository. Unsco
 
 ## Inheritance and diagram presentation
 
+Fresh one-step diagrams start with up to 12 nodes including the focus, prioritizing direct links over inherited ones. The initial limit does not apply to two-step diagrams, overviews or saved selections. Snapshots distinguish initially omitted nodes from nodes hidden by the user. Only the latter can produce indirect links.
+
+A small **+** marks nodes with more neighbors to explore. Hover over a node or focus it with the keyboard to see how many. Select the **+** to open the neighbor picker. The count excludes visible nodes and compact members. The backend batches one-step lookups for the boundary and returns distinct direct and inherited neighbor IDs under the same limits as expansion. The browser combines these with known links in the diagram and updates the counts as visibility changes. The node count in the header opens visibility controls for the whole diagram, including disconnected nodes.
+
+For a single focus and its immediate neighbors, the layout places incoming and outgoing links beside the focus and the hierarchy above and below it. Wide sibling groups share a central line. More complex graphs use the layered layout. Resizing the canvas refits an automatically positioned view while preserving manual pans and zooms.
+
 The graph store resolves named ancestors with SPARQL `rdfs:subClassOf*`. Declaration-sensitive queries request explicit statements from GraphDB, including when a repository has inference enabled. This preserves the difference between a direct superclass and a transitive ancestor. The backend looks up restrictions and domain/range declarations on those owners and returns the declaring class IRI with each inherited member. This works with the bundled GraphDB empty ruleset, Oxigraph and Fuseki. The details panel can also show an ancestor’s descriptive annotations with a source link. These annotations provide reading context and stay attached to their original subject in the ontology.
 
-The frontend uses the visible node set to decide where a declaration appears. Hiding or restoring a superclass can move its relationship onto or off a subclass. Folding members, deriving a path through hidden nodes, ranking the overview and arranging nodes are diagram operations. Named snapshots persist in the diagrams repository.
+The frontend keeps inherited relationships and fields on a subclass until visible subclass arrows connect it to the declaring class. When adding neighbors, direct parent IRIs from the diagram response connect classes brought in from separate neighborhoods. Hiding an intermediate class restores the inherited member.
+
+The **Show inherited** and **Show indirect** filters also remove nodes that lose their last visible connection, except for the focus. Turning a filter back on restores those nodes without changing the manually hidden set. Indirect labels name the hidden steps between the visible endpoints. Consecutive subclass links and repetitions of the same explicitly declared OWL transitive property display as one step. Hovering over the label reveals the full path. Named snapshots persist the graph, filters and manual visibility in the diagrams repository.
 
 ## Overview selection
 

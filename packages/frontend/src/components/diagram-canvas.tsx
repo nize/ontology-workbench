@@ -8,7 +8,8 @@ import { RevealType } from "./hierarchy-navigation"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu"
 import { Button } from "@/components/ui/button"
 import { layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point } from "@/lib/diagram-layout"
-import type { CanvasNode, CanvasEdge } from "@/lib/diagram-presentation"
+import { LABEL_LINE_HEIGHT } from "@/lib/diagram-routing"
+import { INITIAL_NODE_LIMIT, type CanvasNode, type CanvasEdge } from "@/lib/diagram-presentation"
 import { cn } from "@/lib/utils"
 
 type Camera = NonNullable<SavedDiagram["viewport"]>
@@ -20,14 +21,13 @@ export interface CanvasHandle {
 interface Props {
   nodes: CanvasNode[]
   edges: CanvasEdge[]
+  counts: ReadonlyMap<string, number>
   preferences: LayoutPreferences
   saved?: SavedDiagram
   selected?: string
-  busy: ReadonlySet<string>
-  expanded: ReadonlySet<string>
   onSelect(iri: string): void
   onFocus(iri: string): void
-  onExpand(node: CanvasNode): void
+  onExpand(node: CanvasNode, trigger: HTMLButtonElement): void
   onFold(id: string): void
   onMore(id: string): void
   onHide(id: string): void
@@ -42,11 +42,11 @@ function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDiv
   const top = Math.min(...placed.map(n => positions[n.id].y))
   const right = Math.max(...placed.map(n => positions[n.id].x + n.width))
   const bottom = Math.max(...placed.map(n => positions[n.id].y + n.height))
-  const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 64) / (right - left),
+  const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 44) / (right - left),
     (container.clientHeight - 80) / (bottom - top)))
   const focus = frameFocus && placed.find(n => n.isCenter)
   const readableZoom = placed.length <= 8 ? 1 : 0.75
-  if (focus && zoom < readableZoom) {
+  if (focus && placed.length > INITIAL_NODE_LIMIT && zoom < readableZoom) {
     const p = positions[focus.id]
     const cx = (right - left) * readableZoom > container.clientWidth ? p.x + focus.width / 2 : (left + right) / 2
     const cy = (bottom - top) * readableZoom > container.clientHeight ? p.y + focus.height / 2 : (top + bottom) / 2
@@ -54,7 +54,7 @@ function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDiv
       y: container.clientHeight / 2 - cy * readableZoom }
   }
   return { zoom, x: (container.clientWidth - (left + right) * zoom) / 2,
-    y: (container.clientHeight - (top + bottom) * zoom) / 2 }
+    y: (container.clientHeight - (top + bottom) * zoom) / 2 - 14 }
 }
 
 function scaleAt(view: Camera, point: Point, factor: number): Camera {
@@ -94,13 +94,14 @@ function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positi
 }
 
 export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
-  { nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onMore, onHide }, ref
+  { nodes, edges, counts, preferences, saved, selected, onSelect, onFocus, onExpand, onFold, onMore, onHide }, ref
 ) {
   const revealType = React.useContext(RevealType)
   const surface = React.useRef<HTMLDivElement>(null)
   const [positions, setPositions] = React.useState<Positions>(saved?.positions ?? {})
   const latest = React.useRef(positions)
   const [camera, setCamera] = React.useState<Camera>(saved?.viewport ?? initialCamera)
+  const autoFit = React.useRef(!saved?.viewport)
   const [revision, rerun] = React.useReducer(n => n + 1, 0)
   const [error, setError] = React.useState(false)
   const last = React.useRef<{ preferences: string; revision: number; sizes: Map<string, string> } | null>(null)
@@ -118,7 +119,25 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       ? revision !== previous.revision || key !== previous.preferences || nodes.some(n =>
         previous.sizes.has(n.id) && previous.sizes.get(n.id) !== sizes.get(n.id))
       : false
-    const commit = () => { last.current = { preferences: key, revision, sizes } }
+    const commit = () => {
+      last.current = { preferences: key, revision, sizes }
+      const container = surface.current
+      if (!previous || full || !container) return
+      const additions = nodes.filter(node => !previous.sizes.has(node.id))
+      if (!additions.length) return
+      // Checking a neighbor should bring it into view without
+      // moving existing cards or changing a viewport that already fits.
+      const placed = latest.current
+      setCamera(view => {
+        const outside = additions.some(node => {
+          const x = view.x + placed[node.id].x * view.zoom
+          const y = view.y + placed[node.id].y * view.zoom
+          return x < 0 || y < 0 || x + node.width * view.zoom > container.clientWidth ||
+            y + node.height * view.zoom > container.clientHeight
+        })
+        return outside ? fitCamera(nodes, placed, container) : view
+      })
+    }
     setError(false)
     if (!full && nodes.every(n => latest.current[n.id])) {
       if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current, true))
@@ -130,7 +149,10 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       const first = !previous && !Object.keys(latest.current).length
       const placed = full || first ? { ...latest.current, ...planned } : placeAdditions(nodes, planned, latest.current, edges)
       moveNodes(placed)
-      if (first || full) setCamera(fitCamera(nodes, placed, surface.current, true))
+      if (first || full) {
+        autoFit.current = true
+        setCamera(fitCamera(nodes, placed, surface.current, true))
+      }
       commit()
     }).catch(cause => {
       if (active) { console.error("Diagram layout failed", cause); setError(true) }
@@ -142,11 +164,27 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     geometry: () => nodes.every(n => positions[n.id]) ? { positions, viewport: camera } : null,
   }), [nodes, positions, camera])
 
+  // Opening the details panel can halve the canvas width. Keep a fitted
+  // diagram in frame, while leaving saved and manually adjusted views alone.
+  React.useEffect(() => {
+    const target = surface.current!
+    let width = target.clientWidth, height = target.clientHeight
+    const observer = new ResizeObserver(() => {
+      if (target.clientWidth === width && target.clientHeight === height) return
+      width = target.clientWidth
+      height = target.clientHeight
+      if (autoFit.current && width && height) setCamera(fitCamera(nodes, latest.current, target))
+    })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [nodes])
+
   React.useEffect(() => {
     const target = surface.current
     if (!target) return
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
+      autoFit.current = false
       const rect = target.getBoundingClientRect()
       const point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
       setCamera(prev => scaleAt(prev, point, Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.003)))
@@ -158,6 +196,8 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
   const boxes = React.useMemo(() => nodes.filter(n => positions[n.id]).map(n => ({ ...n, ...positions[n.id] })), [nodes, positions])
   const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]),
     preferences, "graph"), [boxes, edges, positions, preferences])
+  // Keep the tap targets usable when a small diagram is fitted to a narrow screen.
+  const badgeScale = nodes.length <= INITIAL_NODE_LIMIT ? Math.min(1.5, Math.max(1, 1 / camera.zoom)) : 1
 
   function start(event: React.PointerEvent, id?: string) {
     if (event.button !== 0 || !event.isPrimary) return
@@ -174,6 +214,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     const dx = event.clientX - drag.start.x, dy = event.clientY - drag.start.y
     if (!drag.moved && Math.hypot(dx, dy) < 4) return
     drag.moved = true
+    autoFit.current = false
     if (drag.id) moveNodes({ ...latest.current, [drag.id]: { x: drag.initial.x + dx / camera.zoom, y: drag.initial.y + dy / camera.zoom } })
     else setCamera(view => ({ ...view, x: drag.initial.x + dx, y: drag.initial.y + dy }))
   }
@@ -183,6 +224,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
   }
   function zoom(factor: number) {
     if (surface.current) {
+      autoFit.current = false
       const p = { x: surface.current.clientWidth / 2, y: surface.current.clientHeight / 2 }
       setCamera(prev => scaleAt(prev, p, factor))
     }
@@ -214,14 +256,19 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
         {edges.map(edge => {
           const route = routes[edge.id]
           return route && <g key={edge.id} textAnchor="middle" dominantBaseline="central"
-            className={cn("diagram-edge-label", edge.kind, edge.inheritedFrom && "italic")}>
-            <title>{edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.label}</title>
-            <text x={route.label.x} y={route.label.y}>{edge.label}</text>
+            className={cn("diagram-edge-label", edge.kind, edge.inheritedFrom && "italic", edge.tooltip && "pointer-events-auto")}>
+            <title>{edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.tooltip ?? edge.label}</title>
+            <text x={route.label.x} y={route.label.y}>{edge.labelLines
+              ? edge.labelLines.map((line, i, lines) => <tspan key={i} x={route.label.x}
+                y={route.label.y + (i - (lines.length - 1) / 2) * LABEL_LINE_HEIGHT}>{line}</tspan>)
+              : edge.label}</text>
             {route.cardinality && <text x={route.cardinality.x} y={route.cardinality.y}>{edge.cardinalityLabel}</text>}
           </g>
         })}
       </svg>
       {boxes.map(node => {
+        const count = counts.get(node.id) ?? 0
+        const hint = `Explore ${count} more neighbor${count === 1 ? "" : "s"} of ${node.label}`
         const card = <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
         node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
         style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
@@ -245,10 +292,15 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
           onClick={() => onMore(node.id)}>{node.moreLabel}</button>}
         {node.foldLabel && <button className="diagram-fold block h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
           onClick={() => onFold(node.id)}>{node.foldLabel}</button>}
-        <div className="diagram-node-actions absolute -top-7 right-0 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex">
+        {count > 0 && <button type="button" className="diagram-neighbor-count" aria-haspopup="dialog"
+          style={{ transform: `scale(${badgeScale})` }}
+          title={hint} aria-label={hint} onClick={e => onExpand(node, e.currentTarget)}>
+          <Plus aria-hidden="true" size={14} strokeWidth={2.5} />
+          <span>+{count}</span>
+        </button>}
+        <div className={cn("diagram-node-actions absolute -top-7 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex", count ? "right-5" : "right-0")}>
           <div className="flex rounded border bg-background shadow-sm">
-            <NodeAction label={busy.has(node.id) ? "Adding neighbors" : expanded.has(node.id) ? "Neighbors added" : "Add neighbors"}
-              disabled={busy.has(node.id) || expanded.has(node.id)} onClick={() => onExpand(node)}><GitBranch /></NodeAction>
+            <NodeAction label="Add neighbors" onClick={e => onExpand(node, e.currentTarget)}><GitBranch /></NodeAction>
             <NodeAction label="Focus diagram here" disabled={node.isCenter} onClick={() => onFocus(node.iri)}><Focus /></NodeAction>
             <NodeAction label="Hide node" disabled={node.isCenter} onClick={() => onHide(node.id)}><EyeOff /></NodeAction>
           </div>
@@ -267,14 +319,17 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     {error && <div role="alert" className="absolute left-3 top-3 rounded border bg-background p-2 text-sm">Diagram layout failed. <button className="underline" onClick={rerun}>Retry</button></div>}
     <div className="absolute bottom-3 right-3 flex items-center rounded-md border bg-background/95 p-1 shadow-sm" onPointerDown={e => e.stopPropagation()}>
       <NodeAction label="Arrange diagram" onClick={rerun}><Workflow /></NodeAction>
-      <NodeAction label="Fit diagram" onClick={() => surface.current && setCamera(fitCamera(nodes, positions, surface.current))}><Maximize /></NodeAction>
+      <NodeAction label="Fit diagram" onClick={() => {
+        autoFit.current = true
+        if (surface.current) setCamera(fitCamera(nodes, positions, surface.current))
+      }}><Maximize /></NodeAction>
       <NodeAction label="Zoom out" onClick={() => zoom(1 / 1.25)}><Minus /></NodeAction>
       <NodeAction label="Zoom in" onClick={() => zoom(1.25)}><Plus /></NodeAction>
     </div>
   </div>
 })
 
-function NodeAction({ label, onClick, disabled, children }: { label: string; onClick(): void; disabled?: boolean; children: React.ReactNode }) {
+function NodeAction({ label, onClick, disabled, children }: { label: string; onClick: React.MouseEventHandler<HTMLButtonElement>; disabled?: boolean; children: React.ReactNode }) {
   return <Button type="button" variant="ghost" size="icon" className="h-6 w-7 rounded-sm [&_svg]:h-3.5 [&_svg]:w-3.5"
     aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</Button>
 }

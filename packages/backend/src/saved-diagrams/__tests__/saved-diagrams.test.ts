@@ -12,7 +12,7 @@ const state: SavedDiagram = {
   graph: {
     center: 'urn:Order', radius: 1, truncated: false,
     nodes: [
-      { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', isCenter: true, kind: 'class' },
+      { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', isCenter: true, kind: 'class', neighbors: { direct: ['b'], inherited: ['c'] } },
       { id: 'b', iri: 'urn:Product', label: 'Product', isCenter: false, kind: 'class' }
     ],
     edges: [{ id: 'c', source: 'a', target: 'b', property: 'urn:hasPart', kind: 'min', cardinality: 1 }]
@@ -28,7 +28,8 @@ describe('SavedDiagramsService', () => {
     const diagrams = new SavedDiagramsService(repository);
     await diagrams.save(state, name, 'urn:workspace:one');
     await diagrams.save(state, name, 'urn:workspace:two');
-    const edited = { ...state, allRowIds: ['a'], positions: { b: { x: -8.5, y: 17 } } };
+    const edited = { ...state, options: { ...state.options, showInherited: false, showIndirect: true },
+      hiddenIds: [], omittedIds: ['b'], allRowIds: ['a'], positions: { b: { x: -8.5, y: 17 } } };
     await diagrams.save(edited, name, 'urn:workspace:one');
     const reader = new SavedDiagramsService(repository);
     expect(await reader.load(name, 'urn:workspace:one')).toEqual(edited);
@@ -43,8 +44,14 @@ describe('SavedDiagramsService', () => {
     await diagrams.save(state, name);
     await expect(diagrams.save(state, '   ')).rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, allRowIds: [1] }, name)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(diagrams.save({ ...state, omittedIds: [1] }, name)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(diagrams.save({ ...state, options: { ...state.options, showInherited: 'false' } }, name))
+      .rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, version: 2 }, name)).rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes: [] } }, name))
+      .rejects.toBeInstanceOf(BadRequestException);
+    const nodes = state.graph.nodes.map(node => ({ ...node, neighbors: { direct: 'invalid', inherited: [] } }));
+    await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes } }, name))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(await diagrams.load(name)).toEqual(state);
   });

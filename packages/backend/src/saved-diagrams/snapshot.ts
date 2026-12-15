@@ -42,6 +42,9 @@ function graph(value: unknown): boolean {
     if (!record(node) || typeof node.id !== 'string' || !node.id || nodeIds.has(node.id)
       || typeof node.iri !== 'string' || typeof node.label !== 'string' || typeof node.isCenter !== 'boolean'
       || (node.kind !== 'class' && node.kind !== 'individual')
+      || (node.superclasses !== undefined && !strings(node.superclasses))
+      || (node.neighbors !== undefined && (!record(node.neighbors)
+        || !strings(node.neighbors.direct) || !strings(node.neighbors.inherited)))
       || (node.classifier !== undefined && typeof node.classifier !== 'boolean')
       || (node.enumeration !== undefined && typeof node.enumeration !== 'boolean')
       || (node.attributes !== undefined && !(Array.isArray(node.attributes) && node.attributes.every(attribute)))) {
@@ -55,6 +58,7 @@ function graph(value: unknown): boolean {
       || typeof edge.source !== 'string' || !nodeIds.has(edge.source)
       || typeof edge.target !== 'string' || !nodeIds.has(edge.target)
       || typeof edge.property !== 'string' || typeof edge.kind !== 'string' || !edgeKinds.includes(edge.kind)
+      || (edge.transitive !== undefined && typeof edge.transitive !== 'boolean')
       || !optionalString(edge.label) || !optionalString(edge.inheritedFrom) || !optionalCount(edge.cardinality)) {
       return false;
     }
@@ -67,8 +71,11 @@ export function isSavedDiagram(value: unknown): value is SavedDiagram {
   if (!record(value) || value.version !== 1 || !graph(value.graph)
     || !record(value.positions) || !Object.values(value.positions).every(position)
     || !strings(value.hiddenIds) || !strings(value.expandedIds) || !strings(value.unfoldedIds)
+    || (value.omittedIds !== undefined && !strings(value.omittedIds))
     || (value.allRowIds !== undefined && !strings(value.allRowIds))
     || !record(value.options) || typeof value.options.cardinalities !== 'boolean' || typeof value.options.uml !== 'boolean'
+    || (value.options.showInherited !== undefined && typeof value.options.showInherited !== 'boolean')
+    || (value.options.showIndirect !== undefined && typeof value.options.showIndirect !== 'boolean')
     || !record(value.layoutPreferences)
     || !Object.values(value.layoutPreferences).every(dir =>
       typeof dir === 'string' && ['up', 'down', 'left', 'right'].includes(dir))) {

@@ -5,7 +5,7 @@ import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
-import { EyeOff, Network, Settings2 } from "lucide-react"
+import { ListTree, Network, Settings2 } from "lucide-react"
 import { DEFAULT_OVERVIEW_METHOD, DEFAULT_OVERVIEW_SIZE, isOverviewSize, type OverviewSize, type DiagramNode, type DiagramResponse, type SavedDiagram } from "@acme/shared"
 
 import { useVocabulary } from "@/hooks/use-vocabulary"
@@ -14,9 +14,10 @@ import { DIAGRAM_QUERY_STALE_TIME_MS, diagramQueryKey, fetchDiagram } from "@/ho
 import { readCenter, readRadius, updateUrlParams } from "@/lib/url-state"
 import { apiGetJson } from "@/lib/api"
 import { loadDiagram } from "@/lib/saved-diagrams"
-import { mergeNeighborhood, presentDiagram, type ViewOptions } from "@/lib/diagram-presentation"
+import { addNeighbors, initialOmissions, neighborCounts, presentDiagram, withoutOmissions, type ViewOptions } from "@/lib/diagram-presentation"
 import { RelationshipPreferences, useRelationshipPreferences } from "./relationship-preferences"
 import { DiagramCanvas, type CanvasHandle } from "./diagram-canvas"
+import { NeighborPicker, type NodeControls } from "./neighbor-picker"
 import { DiagramLibrary } from "./diagram-library"
 import { OverviewHighlights, OverviewSizePicker, overviewMethodLabels } from "./overview-controls"
 
@@ -77,7 +78,7 @@ export function DiagramView() {
     </section>
   }
   return <><DiagramEditor key={JSON.stringify([scope, iri, radius, name, lang, reload, liveOverview ? method : null, liveOverview ? size : null])}
-    initial={graph} saved={name ? stored.data : undefined} name={name} scope={scope} lang={lang}
+    initial={graph} saved={name ? stored.data : undefined} name={name} scope={scope}
     selected={params.get("entity") ?? (iri || undefined)} open={open} overview={overview} sizePicker={picker}
     select={entity => go({ entity, details: "on", ...(iri ? { center: iri } : name ? {} : { overview: "1" }) })}
     focus={entity => go({ center: entity, entity, pane: "diagram", details: "on", drawing: null, overview: null })}
@@ -86,27 +87,43 @@ export function DiagramView() {
 }
 
 interface EditorProps {
-  initial: DiagramResponse; saved?: SavedDiagram; name?: string; scope: OntologyScope; lang: string; selected?: string
+  initial: DiagramResponse; saved?: SavedDiagram; name?: string; scope: OntologyScope; selected?: string
   sizePicker: React.ReactNode
   open(name: string): void; overview(): void; select(iri: string): void; focus(iri: string): void; radius(r: number): void
 }
-function DiagramEditor({ initial, saved, name, scope, lang, selected, open, overview, sizePicker, select, focus, radius }: EditorProps) {
+function DiagramEditor({ initial, saved, name, scope, selected, open, overview, sizePicker, select, focus, radius }: EditorProps) {
   const { t } = useVocabulary()
   const [graph, setGraph] = React.useState(initial)
+  const [omitted, setOmitted] = React.useState(() => saved ? new Set(saved.omittedIds) : initialOmissions(initial))
   const [hidden, setHidden] = React.useState(() => new Set(saved?.hiddenIds))
   const [expanded, setExpanded] = React.useState(() => new Set(saved?.expandedIds))
   const [unfolded, setUnfolded] = React.useState(() => new Set(saved?.unfoldedIds))
   const [allRows, setAllRows] = React.useState(() => new Set(saved?.allRowIds))
-  const [busy, setBusy] = React.useState(new Set<string>())
-  const [error, setError] = React.useState("")
-  const [options, setOptions] = React.useState<ViewOptions>({ cardinalities: saved?.options.cardinalities ?? false, compact: saved?.options.uml ?? false })
+  const [picker, setPicker] = React.useState<{ node?: DiagramNode; trigger: HTMLButtonElement }>()
+  const [options, setOptions] = React.useState<ViewOptions>({
+    cardinalities: saved?.options.cardinalities ?? false, compact: saved?.options.uml ?? false,
+    showInherited: saved?.options.showInherited ?? true, showIndirect: saved?.options.showIndirect ?? true,
+  })
   const [defaults, storePreferences] = useRelationshipPreferences(scope)
   const [localPrefs, setLocalPrefs] = React.useState(saved?.layoutPreferences)
   const preferences = localPrefs ?? defaults
   const canvas = React.useRef<CanvasHandle>(null)
-  const client = useQueryClient()
-  const visible = React.useMemo(() => presentDiagram(graph, hidden, unfolded, options, expanded, allRows),
-    [graph, hidden, unfolded, options, expanded, allRows])
+  const active = React.useMemo(() => withoutOmissions(graph, omitted), [graph, omitted])
+  const visible = React.useMemo(() => presentDiagram(active, hidden, unfolded, options, expanded, allRows),
+    [active, hidden, unfolded, options, expanded, allRows])
+  const counts = React.useMemo(() => neighborCounts(graph, visible.shownIds, options.showInherited),
+    [graph, visible.shownIds, options.showInherited])
+  const controls: NodeControls = {
+    scope, graph, hidden: new Set([...hidden, ...omitted]), shownIds: visible.shownIds, filters: options,
+    hide: id => setHidden(prev => new Set(prev).add(id)),
+    show(ids, source, addition) {
+      if (addition) setGraph(prev => addNeighbors(prev, addition, ids))
+      if (source) setExpanded(prev => new Set(prev).add(source.id))
+      const remaining = (prev: Set<string>) => new Set([...prev].filter(id => !ids.has(id)))
+      setHidden(remaining)
+      setOmitted(remaining)
+    },
+  }
   const centerLabel = graph.nodes.find(n => n.isCenter)?.label
   function toggle(prev: Set<string>, id: string) {
     const next = new Set(prev)
@@ -114,29 +131,25 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
     else next.add(id)
     return next
   }
-  async function expand(node: DiagramNode) {
-    setBusy(prev => new Set(prev).add(node.id))
-    setError("")
-    try {
-      const addition = await client.fetchQuery({ queryKey: diagramQueryKey(node.iri, 1, scope, lang),
-        queryFn: () => fetchDiagram(node.iri, 1, scope, lang), staleTime: DIAGRAM_QUERY_STALE_TIME_MS })
-      setGraph(prev => mergeNeighborhood(prev, addition))
-      setExpanded(prev => new Set(prev).add(node.id))
-    } catch { setError(`Could not add neighbors of ${node.label}. Use Add neighbors to retry.`) }
-    finally { setBusy(prev => { const next = new Set(prev); next.delete(node.id); return next }) }
-  }
   function snapshot(): SavedDiagram | null {
     const geometry = canvas.current?.geometry()
     return geometry ? { version: 1, graph, ...geometry, layoutPreferences: preferences,
-      options: { cardinalities: options.cardinalities, uml: options.compact }, allRowIds: [...allRows],
-      hiddenIds: [...hidden], unfoldedIds: [...unfolded], expandedIds: [...expanded] } : null
+      options: { cardinalities: options.cardinalities, uml: options.compact, showInherited: options.showInherited, showIndirect: options.showIndirect }, allRowIds: [...allRows],
+      hiddenIds: [...hidden], omittedIds: [...omitted], unfoldedIds: [...unfolded], expandedIds: [...expanded] } : null
   }
   return <section aria-label="Ontology diagram" className="relative flex h-full min-h-[20rem] flex-col rounded-md border bg-background">
     <header className="z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card px-3 py-2">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_12rem]">
         <h1 className="truncate text-sm font-semibold" title={name || centerLabel}>{name || centerLabel || "Ontology overview"}</h1>
-        <p className="text-[11px] text-muted-foreground">{visible.nodes.length} nodes · {visible.edges.length} relationships
-          {!graph.center && ` · ${overviewMethodLabels[graph.overviewMethod ?? "hubs"]}`}</p>
+        <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
+          <button className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline dark:text-sky-300"
+            aria-haspopup="dialog" title="Show or hide diagram nodes" onClick={e => setPicker({ trigger: e.currentTarget })}>
+            <ListTree size={13} /> {visible.shownIds.size}{visible.shownIds.size !== graph.nodes.length && ` of ${graph.nodes.length}`}{graph.center && graph.truncated && " loaded"} nodes
+          </button>
+          {visible.shownIds.size > visible.nodes.length && <span>({visible.shownIds.size - visible.nodes.length} inline)</span>}
+          <span>· {visible.edges.length} relationships</span>
+          {!graph.center && <span>· {overviewMethodLabels[graph.overviewMethod ?? "hubs"]}</span>}
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-1">
         {sizePicker}
@@ -148,6 +161,11 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
               <select aria-label="Neighborhood radius" className="rounded border bg-background px-2 py-1" value={graph.radius}
                 onChange={e => radius(Number(e.target.value))}><option value="1">1 step</option><option value="2">2 steps</option></select>
             </label>}
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.showInherited}
+              onChange={e => setOptions({ ...options, showInherited: e.target.checked })} /> Show inherited</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.showIndirect}
+              onChange={e => setOptions({ ...options, showIndirect: e.target.checked })} /> Show indirect</label>
+            <p className="ml-5 text-[11px] text-muted-foreground">Show paths through hidden nodes.</p>
             <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.cardinalities}
               onChange={e => setOptions({ ...options, cardinalities: e.target.checked })} /> Show cardinalities</label>
             <div>
@@ -161,6 +179,7 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
               <dl className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
                 <dt className="h-3 rounded-sm border-2 border-sky-600 bg-sky-100 dark:border-sky-400 dark:bg-sky-900" /><dd>Diagram focus</dd>
                 <dt className="h-3 rounded-sm border-2 border-sky-600" /><dd>Selected node</dd>
+                <dt className="text-center text-muted-foreground">+</dt><dd>More neighbors available</dd>
                 <dt className="h-3 rounded-sm border bg-card" /><dd>{t("class")}</dd>
                 <dt className="h-3 rounded-[50%] border border-violet-600 bg-violet-50 dark:border-violet-400 dark:bg-violet-950" /><dd>{t("individual")}</dd>
                 <dt className="text-center">▷</dt><dd>Superclass or type</dd>
@@ -174,23 +193,16 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
       </div>
     </header>
     {graph.overviewMethod === "pitch" && <OverviewHighlights {...visible} select={select} />}
-    {error && <div role="alert" className="border-b px-3 py-1 text-xs text-destructive">{error}</div>}
-    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
-      busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
+    {picker && <NeighborPicker key={picker.node?.id ?? "all"} {...picker} {...controls} omitted={omitted.size} close={() => setPicker(undefined)} />}
+    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} counts={counts} preferences={preferences} saved={saved} selected={selected}
+      onSelect={select} onFocus={focus} onExpand={(node, trigger) => setPicker({ node, trigger })} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onMore={id => setAllRows(prev => toggle(prev, id))}
-      onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
-    {(graph.center || !graph.nodes.length || hidden.size > 0) && <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-      <span>{!graph.center && !graph.nodes.length ? "This ontology contains no named classes."
-        : !graph.center ? null
-        : graph.truncated ? "Neighborhood limited. Expand individual nodes to explore further." :
-          !graph.edges.length ? "No relationships found for this entity." : "Select a node for details. Drag to move it."}</span>
-      {hidden.size > 0 && <details className="relative ml-auto">
-        <summary className="diagram-menu-trigger"><EyeOff /> {hidden.size} hidden</summary>
-        <div className="diagram-menu bottom-full mb-1">
-          {graph.nodes.filter(n => hidden.has(n.id)).map(n => <button key={n.id} className="block w-full truncate text-left text-xs hover:underline"
-            onClick={() => setHidden(prev => toggle(prev, n.id))}>Show {n.label}</button>)}
-          <button className="text-xs underline" onClick={() => setHidden(new Set())}>Show all</button>
-        </div></details>}
+      onHide={controls.hide} /></CanvasBoundary>
+    {(graph.center || !graph.nodes.length) && <footer className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+      {!graph.center ? "This ontology contains no named classes."
+        : graph.truncated ? "Neighborhood limited. Expand individual nodes to explore further."
+        : !graph.edges.length ? "No relationships found for this entity."
+        : counts.size ? "Select a node for details. Use the + to explore its neighbors." : "Select a node for details. Drag to move it."}
     </footer>}
   </section>
 }

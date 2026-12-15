@@ -127,6 +127,10 @@ export interface DiagramNode {
   label: string;
   isCenter: boolean;
   kind: DiagramNodeKind;
+  /** Direct named parents, including those outside the requested neighborhood. */
+  superclasses?: string[];
+  /** Distinct node IDs available in the one-step picker, before visibility filters. */
+  neighbors?: { direct: string[]; inherited: string[] };
   attributes?: DiagramAttribute[];
   enumeration?: boolean;
   /** Open classifier hierarchy whose known individuals can be displayed as values. */
@@ -140,6 +144,8 @@ export interface DiagramEdge {
   property: string;
   label?: string;
   kind: DiagramEdgeKind;
+  /** The property is explicitly declared as an owl:TransitiveProperty. */
+  transitive?: boolean;
   inheritedFrom?: string;
   cardinality?: number;
 }

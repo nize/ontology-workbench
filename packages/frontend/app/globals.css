@@ -119,6 +119,24 @@
   border-width: 2.5px;
 }
 .diagram-graph .diagram-focus.diagram-selected { outline: none; }
+.diagram-neighbor-count {
+  @apply absolute -right-2.5 -top-2.5 grid h-6 w-6 place-content-center rounded-full;
+}
+.diagram-neighbor-count svg {
+  @apply pointer-events-none rounded-full border border-slate-300 bg-white text-slate-500 dark:border-slate-500 dark:bg-slate-800 dark:text-slate-300;
+}
+.diagram-neighbor-count span {
+  @apply hidden rounded-full border border-sky-300 bg-sky-50 px-1 text-[10px] font-semibold not-italic tabular-nums text-sky-800 dark:border-sky-600 dark:bg-sky-950 dark:text-sky-200;
+  line-height: 18px;
+}
+.diagram-card:is(:hover, :has(:focus-visible)) .diagram-neighbor-count svg { display: none; }
+.diagram-card:is(:hover, :has(:focus-visible)) .diagram-neighbor-count span { display: block; }
+.diagram-neighbor-count:focus-visible { outline: none; }
+.diagram-neighbor-count:focus-visible span { @apply outline outline-2 outline-sky-600 dark:outline-sky-400; }
+.diagram-individual .diagram-neighbor-count { right: 0; top: -6px; }
+@media (pointer: coarse) {
+  .diagram-neighbor-count::after { content: ""; position: absolute; inset: -6px; }
+}
 .diagram-graph .diagram-node-title { @apply text-xs font-normal; font-style: inherit; line-height: 15px; }
 .diagram-graph .diagram-focus .diagram-node-title { @apply font-bold; }
 .diagram-graph .diagram-node-label {
@@ -139,8 +157,11 @@
   font-size: 10px;
   stroke-width: 6px;
 }
-.diagram-graph .diagram-edge-label.instanceOf, .diagram-graph .diagram-edge-label.derived { font-style: italic; }
-.diagram-graph .diagram-edge-label.derived { @apply fill-amber-700 dark:fill-amber-400; }
+.diagram-graph .diagram-edge-label.instanceOf { font-style: italic; }
+.diagram-graph .diagram-edge-label.derived {
+  @apply fill-amber-800 stroke-slate-50 dark:fill-amber-400 dark:stroke-slate-950;
+  font-size: 11px;
+}
 
 .diagram-menu-trigger {
   @apply inline-flex cursor-pointer list-none items-center gap-1 rounded px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline;

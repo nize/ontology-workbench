@@ -26,6 +26,19 @@ function services(turtle: string) {
 }
 
 describe('ontology overview', () => {
+  it('marks explicitly transitive properties in overviews and neighborhoods, including unlabeled ones', async () => {
+    const { overview, neighborhoods } = services(`
+      :Part a owl:Class . :Whole a owl:Class .
+      :componentOf a owl:ObjectProperty, owl:TransitiveProperty ; rdfs:domain :Part ; rdfs:range :Whole .
+      :related a owl:ObjectProperty ; rdfs:domain :Part ; rdfs:range :Whole .`);
+    const diagrams = [await overview.getOverview(workspace, 'en', 'hubs'), await neighborhoods.getDiagram('urn:test:Part', 1, workspace)];
+    for (const diagram of diagrams) {
+      expect(diagram.edges.find(e => e.property === 'urn:test:componentOf')?.transitive).toBe(true);
+      expect(diagram.edges.find(e => e.property === 'urn:test:related')).toBeDefined();
+      expect(diagram.edges.filter(e => e.transitive)).toHaveLength(1);
+    }
+  });
+
   it('uses degree and shortest distance from a root, with deterministic ties and rootless cycles', () => {
     const classes = ['z', 'a', 'leaf', 'middle', 'hub', 'root', 'cycleA', 'cycleB'];
     const sub = (source: string, target: string) => ({ source, target, kind: 'subClassOf' as const, property: 'subclass' });

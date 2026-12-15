@@ -7,10 +7,12 @@ export interface SavedDiagram {
   positions: Record<string, { x: number; y: number }>;
   viewport?: { x: number; y: number; zoom: number };
   hiddenIds: string[];
+  /** One-step candidates omitted at opening and not yet shown by the user. */
+  omittedIds?: string[];
   expandedIds: string[];
   unfoldedIds: string[];
   allRowIds?: string[];
   /** Version 1 stores compact mode under the original uml key. */
-  options: { cardinalities: boolean; uml: boolean };
+  options: { cardinalities: boolean; uml: boolean; showInherited?: boolean; showIndirect?: boolean };
   layoutPreferences: Record<string, 'up' | 'down' | 'left' | 'right'>;
 }

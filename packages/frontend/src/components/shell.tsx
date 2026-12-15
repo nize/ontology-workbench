@@ -165,7 +165,7 @@ export function Shell({ children, nav, details }: ShellProps) {
         <div className="flex items-center gap-4">
           <div className="text-lg">{workbenchLink}</div>
           <OntologyPicker />
-          <Button variant="ghost" size="icon" onClick={toggleLeft} className={cn(isLeftCollapsed && "text-muted-foreground")}>
+          <Button aria-label="Toggle navigation" variant="ghost" size="icon" onClick={toggleLeft} className={cn(isLeftCollapsed && "text-muted-foreground")}>
             <PanelLeft className="h-5 w-5" />
           </Button>
         </div>

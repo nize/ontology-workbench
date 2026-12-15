@@ -44,6 +44,7 @@ export type Restriction =
     };
 
 export interface ClassMetadata {
+  superclasses: string[];
   restrictions: (Restriction & { inheritedFrom?: string })[];
   properties: ClassProperty[];
   enumeration: boolean;
@@ -122,11 +123,12 @@ const CLASS_SUPERCLASS_QUERY = `
 
 const CLASS_ANCESTORS_QUERY = `
   PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-  SELECT DISTINCT ?class ?owner WHERE {
+  SELECT DISTINCT ?class ?owner ?direct WHERE {
     {{graphStart}}
       VALUES ?class { {{iris}} }
       ?class rdfs:subClassOf* ?owner .
       FILTER(isIRI(?owner))
+      BIND(EXISTS { ?class rdfs:subClassOf ?owner } AS ?direct)
     {{graphEnd}}
   }
   ORDER BY ?class ?owner
@@ -462,9 +464,11 @@ export class EntitiesService {
     // declaration query to a transitive path can scan the entire ontology.
     const ancestry = await selectIris(CLASS_ANCESTORS_QUERY, iris);
     const owners = new Map(iris.map((iri) => [iri, new Set([iri])]));
+    const parents = new Map(iris.map(iri => [iri, [] as string[]]));
     const allOwners = new Set(iris);
-    for (const { class: child, owner } of ancestry) {
+    for (const { class: child, owner, direct } of ancestry) {
       owners.get(child.value)?.add(owner.value);
+      if (direct?.value === 'true' && child.value !== owner.value) parents.get(child.value)?.push(owner.value);
       allOwners.add(owner.value);
     }
     const ownerIris = [...allOwners];
@@ -492,6 +496,7 @@ export class EntitiesService {
     for (const [iri, ancestors] of owners) {
       const own = direct.get(iri);
       const effective: ClassMetadata = {
+        superclasses: parents.get(iri)!,
         restrictions: [...(own?.restrictions ?? [])], properties: [...(own?.properties ?? [])],
         enumeration: enumerated.has(iri),
         classifier: [...ancestors].some((ancestor) => /(?:^|[#/:])Classifier$/.test(ancestor))

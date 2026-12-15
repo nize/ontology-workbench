@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { DiagramEdge, DiagramNode, DiagramResponse } from "@acme/shared"
-import { keyRelationships, mergeNeighborhood, multiplicity, presentDiagram } from "../lib/diagram-presentation"
+import { addNeighbors, initialOmissions, keyRelationships, mergeNeighborhood, multiplicity, neighborCounts, presentDiagram, withoutOmissions } from "../lib/diagram-presentation"
 
 const node = (id: string, extra?: Partial<DiagramNode>): DiagramNode =>
   ({ id, iri: `urn:${id}`, label: id, isCenter: false, kind: "class", ...extra })
@@ -16,6 +16,164 @@ function present(data: DiagramResponse, open: string[] = []) {
 }
 
 describe("diagram editing", () => {
+  it("counts unseen neighbors once across the current diagram and one-step candidates", () => {
+    const data = { ...graph, nodes: [node("a", { neighbors: { direct: ["b", "c"], inherited: ["d"] } }),
+      node("b", { neighbors: { direct: ["a"], inherited: [] } }), node("c"), node("e")],
+      edges: [edge("a", "b", "uses", "some"), edge("a", "c", "uses", "some"),
+        edge("c", "a", "usedBy", "some"), edge("e", "a", "refersTo", "some"),
+        edge("a", "a", "same", "some")] }
+    const shown = new Set(["a", "b"])
+    expect(neighborCounts(data, shown)).toEqual(new Map([["a", 3]]))
+    expect(neighborCounts(data, shown, false)).toEqual(new Map([["a", 2]]))
+    shown.add("c")
+    shown.add("e")
+    expect(neighborCounts(data, shown, false).size).toBe(0)
+    shown.delete("b")
+    expect(neighborCounts(data, shown).get("a")).toBe(2)
+  })
+
+  it("counts omitted nodes while treating compact members as already shown", () => {
+    const data = { ...graph, edges: [...graph.edges, edge("whole", "enum", "uses", "some")] }
+    const visible = present(withoutOmissions(data, new Set(["enum"])))
+    expect(visible.nodes.some(n => n.id === "part")).toBe(false)
+    expect(neighborCounts(data, visible.shownIds).get("whole")).toBe(1)
+  })
+
+  it("starts a large one-step neighborhood with the focus and eleven neighbors, preferring direct links", () => {
+    const neighbors = Array.from({ length: 14 }, (_, i) => node(String(i)))
+    const data = { ...graph, nodes: [...neighbors, graph.nodes[0]], edges: neighbors.map(n => ({
+      ...edge("whole", n.id, "has", "some"), inheritedFrom: Number(n.id) < 5 ? "urn:owner" : undefined,
+    })) }
+    const omitted = initialOmissions(data)
+    expect([...omitted]).toEqual(["2", "3", "4"])
+    const limited = withoutOmissions(data, omitted)
+    expect(limited.nodes).toHaveLength(12)
+    expect(limited.nodes.find(n => n.isCenter)?.id).toBe("whole")
+    expect(limited.edges).toHaveLength(11)
+    expect(initialOmissions(limited).size).toBe(0)
+    expect(initialOmissions({ ...data, radius: 2 }).size).toBe(0)
+    expect(initialOmissions({ ...data, center: "", radius: 0 }).size).toBe(0)
+    omitted.delete("3")
+    expect(withoutOmissions(data, omitted).edges).toHaveLength(12)
+    expect(withoutOmissions(data, new Set()).nodes).toHaveLength(15)
+  })
+
+  it("does not derive paths or compact rows through nodes that were never shown", () => {
+    const owner = node("whole", { isCenter: true, attributes: [
+      { kind: "some", property: "urn:has", label: "has", targetIri: "urn:part" },
+    ] })
+    const data = { ...graph, nodes: [owner, node("part"), node("end")],
+      edges: [edge("whole", "part", "has", "some"), edge("part", "end", "owns", "some")] }
+    const omitted = new Set(["part"])
+    const initial = present(withoutOmissions(data, omitted))
+    expect(initial.edges).toEqual([])
+    expect(initial.nodes[0].rows).toEqual([])
+    const hidden = presentDiagram(data, omitted, new Set(), { cardinalities: false, compact: true }, new Set())
+    expect(hidden.edges[0].label).toBe("has part, which owns")
+  })
+
+  it("adds only selected neighbors and their links in either direction", () => {
+    const addition = { ...graph, center: "urn:part", nodes: [node("part", { isCenter: true }), node("a"), node("b")],
+      edges: [edge("a", "part", "incoming", "some"), edge("part", "b", "outgoing", "some")] }
+    const partial = addNeighbors(graph, addition, new Set(["a"]))
+    expect(partial.nodes.map(n => n.id)).toEqual([...graph.nodes.map(n => n.id), "a"])
+    expect(partial.edges).toEqual([...graph.edges, addition.edges[0]])
+    expect(addNeighbors(partial, addition, new Set(["a", "b"]))).toEqual(mergeNeighborhood(graph, addition))
+  })
+
+  it("filters inherited fields and links independently of paths through hidden nodes", () => {
+    const inheritedFrom = "urn:parent"
+    const data = { ...graph, nodes: [node("whole", { isCenter: true, attributes: [
+      { property: "urn:cost", label: "Cost", kind: "some" as const, inheritedFrom },
+    ] }), node("middle"), node("end")], edges: [
+      { ...edge("whole", "end", "shared", "some"), inheritedFrom },
+      edge("whole", "middle", "first", "some"), edge("middle", "end", "last", "some"),
+    ] }
+    const view = (showInherited: boolean, showIndirect: boolean) => presentDiagram(data, new Set(["middle"]),
+      new Set(), { compact: true, cardinalities: false, showInherited, showIndirect }, new Set())
+    expect(view(false, true).edges.map(e => e.kind)).toEqual(["derived"])
+    expect(view(false, true).nodes[0].rows).toEqual([])
+    expect(view(true, false).edges.map(e => e.label)).toEqual(["shared"])
+    expect(view(true, false).nodes[0].rows[0].text).toBe("Cost")
+    expect(view(false, false).edges).toEqual([])
+    expect(view(false, false).nodes.map(n => n.id)).toEqual(["whole"])
+    expect(view(false, true).nodes.map(n => n.id)).toEqual(["whole", "end"])
+    expect(view(true, false).nodes.map(n => n.id)).toEqual(["whole", "end"])
+    expect(view(true, true).edges).toHaveLength(2)
+  })
+
+  it("keeps the inherited close date until a visible subclass chain connects the two accounts", () => {
+    const sub = (child: string, parent: string) => edge(child, parent, "subclass of", "subClassOf")
+    const inheritedFrom = "urn:account"
+    const transaction = node("transaction", { isCenter: true, attributes: [
+      { label: "number", property: "urn:number", kind: "domainRange", inheritedFrom },
+    ] })
+    const deposit = node("deposit", { superclasses: ["urn:investment"] })
+    const close = node("close date")
+    const account = node("account")
+    const inherited = { ...edge("transaction", "close date", "has close date", "min"), inheritedFrom }
+    const declared = edge("account", "close date", "has close date", "min")
+    const initial = { ...graph, center: transaction.iri, nodes: [transaction, deposit, close],
+      edges: [sub("transaction", "deposit"), inherited] }
+    const withAccount = addNeighbors(initial, { ...graph, center: close.iri, nodes: [close, account], edges: [declared] },
+      new Set([account.id]))
+    expect(present(withAccount).edges.map(e => e.id)).toContain(inherited.id)
+    expect(present(withAccount).nodes[0].rows[0].provenance).toBe(inheritedFrom)
+    const investment = node("investment", { superclasses: [account.iri] })
+    const connected = addNeighbors(withAccount, { ...graph, center: deposit.iri, nodes: [deposit, investment],
+      edges: [sub("deposit", "investment")] }, new Set([investment.id]))
+    const view = present(connected)
+    expect(view.edges.filter(e => e.kind === "subClassOf").map(e => [e.source, e.target])).toEqual([
+      ["transaction", "deposit"], ["deposit", "investment"], ["investment", "account"],
+    ])
+    expect(view.edges.filter(e => e.label === "has close date").map(e => e.id)).toEqual([declared.id])
+    expect(view.nodes[0].rows).toEqual([])
+    const hidden = presentDiagram(connected, new Set(["investment"]), new Set(), { compact: true, cardinalities: false }, new Set())
+    expect(hidden.edges.filter(e => e.label === "has close date").map(e => e.id)).toEqual([inherited.id, declared.id])
+    expect(hidden.nodes[0].rows[0].provenance).toBe(inheritedFrom)
+    expect(hidden.edges.find(e => e.kind === "derived")).toMatchObject({
+      label: "subclass of", tooltip: "subclass of → investment → subclass of",
+    })
+  })
+
+  it("names only the hidden concepts and wraps each relationship in order", () => {
+    const data = { ...graph, nodes: ["customer", "account", "card", "merchant"].map(id => node(id)), edges: [
+      edge("customer", "account", "owns", "some"), edge("account", "card", "has", "some"),
+      edge("card", "merchant", "is accepted by", "some"),
+    ] }
+    const view = (ids: string[]) => presentDiagram(data, new Set(ids), new Set(), { compact: false, cardinalities: false }, new Set())
+    expect(view(["account"]).edges.find(e => e.kind === "derived")).toMatchObject({
+      label: "owns account, which has", labelLines: ["owns account,", "which has"],
+    })
+    expect(view(["account", "card"]).edges[0]).toMatchObject({
+      label: "owns account, which has card, which is accepted by",
+      labelLines: ["owns account,", "which has card,", "which is accepted by"],
+    })
+    data.nodes[1].label = "account at a financial institution"
+    const long = view(["account", "card"]).edges[0]
+    expect(long.labelLines!.join(" ")).toBe(long.label)
+    expect(long.labelLines!.every(line => line.length <= 32)).toBe(true)
+    data.nodes[1].label = "x".repeat(90)
+    const identifier = view(["account"]).edges.find(e => e.kind === "derived")!
+    expect(identifier.labelLines!.every(line => line.length <= 32)).toBe(true)
+    expect(identifier.label).toBe(`owns ${data.nodes[1].label}, which has`)
+  })
+
+  it("shortens only consecutive links of the same transitive property", () => {
+    const data = { ...graph, nodes: ["a", "b", "c", "d"].map(id => node(id)) }
+    const path = [edge("a", "b", "contains", "some"), edge("b", "c", "contains", "some"),
+      edge("c", "d", "contains", "some")]
+    const label = (edges: DiagramEdge[]) => presentDiagram({ ...data, edges }, new Set(["b", "c"]),
+      new Set(), { compact: false, cardinalities: false }, new Set()).edges[0]
+    const transitive = path.map(e => ({ ...e, transitive: true }))
+    expect(label(transitive)).toMatchObject({ label: "contains", tooltip: "contains → b → contains → c → contains" })
+    expect(label(transitive).labelLines).toBeUndefined()
+    expect(label(path).label).toBe("contains b, which contains c, which contains")
+    expect(label([transitive[0], transitive[1], edge("c", "d", "owns", "some")]).label).toBe("contains c, which owns")
+    expect(label([transitive[0], { ...transitive[1], property: "urn:other" }, transitive[2]]).label)
+      .toBe("contains b, which contains c, which contains")
+  })
+
   it("adds a neighborhood once and keeps the original focus", () => {
     const addition = { ...graph, center: "urn:part", nodes: [node("part", { isCenter: true }), node("detail")],
       edges: [edge("part", "detail", "related", "some")], truncated: true }

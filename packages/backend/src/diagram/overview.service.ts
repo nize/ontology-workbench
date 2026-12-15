@@ -29,7 +29,7 @@ export class OverviewService {
     const scope = (pattern: string) => workspace ? `GRAPH {{workspace}} { ${pattern} }` : pattern;
     const select = (fields: string, pattern: string) =>
       this.store.select(`${PREFIXES} SELECT DISTINCT ${fields} WHERE { ${scope(pattern)} }`, {}, workspace, EXPLICIT_STATEMENTS);
-    const [classes, relationRows, propertyLabels] = await Promise.all([
+    const [classes, relationRows, propertyLabels, transitive] = await Promise.all([
       select('?class ?label', `VALUES ?type { owl:Class rdfs:Class } ?class a ?type . FILTER(isIRI(?class))
         OPTIONAL { ?class rdfs:label|skos:prefLabel ?label }`),
       select('?source ?property ?target ?kind ?cardinality', `
@@ -45,6 +45,7 @@ export class OverviewService {
       `),
       select('?property ?label', `{ ?property rdfs:domain ?domain } UNION { ?r owl:onProperty ?property }
         ?property rdfs:label|skos:prefLabel ?label`),
+      this.diagrams.transitiveProperties(workspace),
     ]);
     const iris = new Set(classes.map(row => row.class.value));
     const labels = new Map<string, Array<{ value: string; language?: string }>>();
@@ -71,6 +72,7 @@ export class OverviewService {
     const edges: DiagramEdge[] = selectOverviewRelations(ranked, included, method, limits.edges).map(r => ({
       ...r, id: diagramId(['edge', r.source, r.property, r.target, r.kind, r.cardinality ?? '']),
       source: ids.get(r.source)!, target: ids.get(r.target)!,
+      ...(transitive.has(r.property) ? { transitive: true } : {}),
       label: r.kind === 'subClassOf' ? 'subclass of' : label(r.property),
     }));
     const nodes = await this.diagrams.enrichNodes(ranked.map(iri => ({

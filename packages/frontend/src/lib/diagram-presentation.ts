@@ -1,17 +1,102 @@
 import type { DiagramAttribute, DiagramEdge, DiagramNode, DiagramResponse } from "@acme/shared"
-import { applyHiddenNodes, edgeLabel } from "./diagram-hide"
+import { applyHiddenNodes, edgeLabel, type DerivedEdge, type RelationshipFilters } from "./diagram-hide"
 import type { LayoutNode } from "./diagram-layout"
 import { partDirection } from "./relationship-preferences"
 
-export type ViewOptions = { cardinalities: boolean; compact: boolean }
+export type ViewOptions = RelationshipFilters & { cardinalities: boolean; compact: boolean }
+
+export const INITIAL_NODE_LIMIT = 12
+
+// Keep the one-step candidates separate from diagram edges. A known link
+// may come from the opposite endpoint, or from an older saved diagram.
+export function neighborCandidates(graph: DiagramResponse, showInherited = true) {
+  const candidates = new Map<string, Set<string>>()
+  for (const { id, neighbors } of graph.nodes) {
+    const ids = new Set(neighbors?.direct)
+    if (showInherited) for (const other of neighbors?.inherited ?? []) ids.add(other)
+    candidates.set(id, ids)
+  }
+  for (const edge of graph.edges) {
+    if (edge.source === edge.target || (!showInherited && edge.inheritedFrom)) continue
+    candidates.get(edge.source)?.add(edge.target)
+    candidates.get(edge.target)?.add(edge.source)
+  }
+  return candidates
+}
+
+export function neighborCounts(graph: DiagramResponse, shownIds: ReadonlySet<string>, showInherited = true) {
+  const counts = new Map<string, number>()
+  for (const [id, neighbors] of neighborCandidates(graph, showInherited)) {
+    if (!shownIds.has(id)) continue
+    let count = 0
+    for (const other of neighbors) if (other !== id && !shownIds.has(other)) count++
+    if (count) counts.set(id, count)
+  }
+  return counts
+}
+
+// Keep the focus and prioritize direct links. Preserve the service's ordering
+// within each group (it already prioritizes the immediate hierarchy).
+export function initialOmissions(graph: DiagramResponse): Set<string> {
+  const center = graph.nodes.find(n => n.isCenter)
+  if (!center || graph.radius !== 1 || graph.nodes.length <= INITIAL_NODE_LIMIT) return new Set()
+  const direct = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.inheritedFrom) continue
+    if (edge.source === center.id) direct.add(edge.target)
+    if (edge.target === center.id) direct.add(edge.source)
+  }
+  const neighbors = graph.nodes.filter(n => n !== center)
+  neighbors.sort((a, b) => Number(direct.has(b.id)) - Number(direct.has(a.id)))
+  return new Set(neighbors.slice(INITIAL_NODE_LIMIT - 1).map(n => n.id))
+}
+
+// Omitted candidates have never been on the canvas. Unlike manually hidden
+// nodes they must not create indirect paths between displayed nodes.
+export function withoutOmissions(graph: DiagramResponse, omitted: ReadonlySet<string>) {
+  if (!omitted.size) return graph
+  const excluded = graph.nodes.filter(n => omitted.has(n.id) && !n.isCenter)
+  const ids = new Set(excluded.map(n => n.id))
+  const iris = new Set(excluded.map(n => n.iri))
+  const nodes = graph.nodes.filter(n => !ids.has(n.id)).map(n => !n.attributes ? n : {
+    ...n, attributes: n.attributes.filter(a => !a.targetIri || !iris.has(a.targetIri)),
+  })
+  return { ...graph, nodes, edges: graph.edges.filter(e => !ids.has(e.source) && !ids.has(e.target)) }
+}
 
 export function mergeNeighborhood(graph: DiagramResponse, addition: DiagramResponse): DiagramResponse {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]))
   for (const n of addition.nodes) {
     nodes.set(n.id, { ...nodes.get(n.id), ...n, isCenter: n.iri === graph.center })
   }
-  const edges = new Map([...graph.edges, ...addition.edges].map(e => [e.id, e]))
+  // Two boundary nodes from separate one-step requests may now be adjacent.
+  // Join only explicit parent/child pairs, never a shortcut to an ancestor.
+  const hierarchyKey = (source: string, target: string) => `subClassOf:${JSON.stringify([source, target])}`
+  const edges = new Map<string, DiagramEdge>()
+  for (const edge of [...graph.edges, ...addition.edges]) {
+    edges.set(edge.kind === "subClassOf" ? hierarchyKey(edge.source, edge.target) : edge.id, edge)
+  }
+  const byIri = new Map([...nodes.values()].map(n => [n.iri, n.id]))
+  const added = new Set(addition.nodes.map(n => n.id))
+  for (const child of nodes.values()) {
+    for (const iri of child.superclasses ?? []) {
+      const parent = byIri.get(iri)
+      if (!parent || (!added.has(child.id) && !added.has(parent))) continue
+      const id = hierarchyKey(child.id, parent)
+      if (!edges.has(id)) edges.set(id, { id, source: child.id, target: parent, kind: "subClassOf",
+        property: "http://www.w3.org/2000/01/rdf-schema#subClassOf", label: "subclass of" })
+    }
+  }
   return { ...graph, nodes: [...nodes.values()], edges: [...edges.values()], truncated: graph.truncated || addition.truncated }
+}
+
+// Only add the requested nodes. Unchecked candidates must not create hidden paths.
+export function addNeighbors(graph: DiagramResponse, addition: DiagramResponse, ids: ReadonlySet<string>) {
+  const keep = (node: DiagramNode) => node.iri === addition.center || ids.has(node.id)
+  const nodes = addition.nodes.filter(keep)
+  const endpoints = new Set(nodes.map(n => n.id))
+  const edges = addition.edges.filter(e => endpoints.has(e.source) && endpoints.has(e.target))
+  return mergeNeighborhood(graph, { ...addition, nodes, edges })
 }
 
 export function multiplicity(r: Pick<DiagramEdge, "kind" | "cardinality">) {
@@ -32,6 +117,7 @@ interface Member {
 }
 
 export interface CanvasNode extends DiagramNode, LayoutNode {
+  isCenter: boolean
   titleHeight: number
   rows: Member[]
   foldLabel?: string
@@ -45,6 +131,8 @@ export interface CanvasEdge {
   property?: string
   kind: string
   label: string
+  labelLines?: string[]
+  tooltip?: string
   cardinalityLabel?: string
   inheritedFrom?: string
 }
@@ -79,6 +167,44 @@ function attributeRow(a: DiagramAttribute, options: ViewOptions): Member {
   const count = options.cardinalities ? multiplicity(a) : ""
   return { text: a.label + (a.value ? `: ${a.value}` : "") + (count ? ` [${count}]` : ""),
     iri: a.targetIri, provenance: a.inheritedFrom }
+}
+
+// The two visible cards supply the subject and final object. Each line
+// connects the previous concept to the next hidden one, or to the target.
+function indirectLabel(edge: DerivedEdge) {
+  const clauses = edge.properties.map((property, i) => {
+    const verb = property === "subclass of" ? "is a subclass of" : property === "instance of" ? "is an instance of" : property
+    const relation = i === 0 ? property : `which ${verb}`
+    return i < edge.via.length ? [relation, edge.via[i] + ","] : [relation]
+  })
+  const label = clauses.flat().join(" ")
+  const limit = 32
+  if (clauses.length === 1 && label.length <= limit) return { label }
+
+  const labelLines = clauses.flatMap(parts => {
+    const lines: string[] = []
+    let line = ""
+    // Break before a long class name, then at words, then inside a long identifier.
+    const phrases = parts.flatMap(part => part.length > limit ? part.split(/\s+/) : [part])
+    for (let phrase of phrases) {
+      if (line && line.length + 1 + phrase.length > limit) {
+        lines.push(line)
+        line = ""
+      }
+      if (phrase.length > limit) {
+        const chars = Array.from(phrase)
+        let start = 0
+        while (start + limit < chars.length) {
+          lines.push(chars.slice(start, start + limit).join(""))
+          start += limit
+        }
+        phrase = chars.slice(start).join("")
+      }
+      line = line ? `${line} ${phrase}` : phrase
+    }
+    return [...lines, line]
+  })
+  return { label, labelLines }
 }
 
 function graphNode(node: DiagramNode, items: Member[], foldLabel: string | undefined, showAll: boolean): CanvasNode {
@@ -142,8 +268,8 @@ function inlineMembers(visible: ReturnType<typeof applyHiddenNodes>, expanded: R
 export function presentDiagram(
   graph: DiagramResponse, hidden: ReadonlySet<string>, unfolded: ReadonlySet<string>, options: ViewOptions,
   expanded: ReadonlySet<string>, allRows: ReadonlySet<string> = new Set(),
-): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
-  const visible = applyHiddenNodes(graph, hidden)
+): { nodes: CanvasNode[]; edges: CanvasEdge[]; shownIds: ReadonlySet<string> } {
+  const visible = applyHiddenNodes(graph, hidden, options)
   const { groups, owners } = inlineMembers(visible, expanded, options)
   const folded = (id: string) => {
     const owner = owners.get(id)
@@ -162,7 +288,7 @@ export function presentDiagram(
     return { ...e, label: edgeLabel(e), cardinalityLabel: card ? `[${card}]` : undefined }
   })
   for (const e of visible.derivedEdges) {
-    edges.push({ ...e, label: `${e.properties.join(" → ")} (via ${e.via.join(", ")})`, kind: "derived" })
+    edges.push({ ...e, ...indirectLabel(e), kind: "derived" })
   }
-  return { nodes, edges }
+  return { nodes, edges, shownIds: new Set(visible.nodes.map(n => n.id)) }
 }
