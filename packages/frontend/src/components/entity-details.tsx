@@ -91,7 +91,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   const originLink = (source: string) => (
     <button type="button" title={source} onClick={() => inspectOrigin(source)}
       className="block rounded-sm text-left text-xs text-muted-foreground [&:hover>span]:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-      Inherited from{" "}
+      {t("inheritedFrom")}{" "}
       <span className="font-medium text-blue-700 underline underline-offset-2 dark:text-blue-300">
         {sourceName(source)}
       </span>
@@ -113,8 +113,8 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       {visible.map(row)}
       {inherited.length > 0 && <details key={iri} className="group mt-1 text-sm">
         <summary className="cursor-pointer text-muted-foreground">
-          <span className="group-open:hidden">Show inherited</span>
-          <span className="hidden group-open:inline">Hide inherited</span>
+          <span className="group-open:hidden">{t("showInherited")}</span>
+          <span className="hidden group-open:inline">{t("hideInherited")}</span>
           <span className="sr-only"> — {field}</span>
         </summary>
         <div className="ml-2 mt-1 space-y-2 border-l pl-3">{inherited.map(row)}</div>
@@ -145,7 +145,7 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
       {row.direct ? <>
         {block(row.direct, true)}
         {row.inherited.length > 0 && <details>
-          <summary className="cursor-pointer text-muted-foreground">Show inherited<span className="sr-only"> for {iriDisplayName(row.property)}</span></summary>
+          <summary className="cursor-pointer text-muted-foreground">{t(plain ? "showInheritedRelationships" : "showInherited")}<span className="sr-only"> for {iriDisplayName(row.property)}</span></summary>
           <div className="space-y-2 border-l pl-3">{row.inherited.map(f => block(f, false))}</div>
         </details>}
       </> : row.inherited.map((f, index) => block(f, index === 0))}
@@ -263,8 +263,8 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
             {relationships.visible.length > 0 && <ul className="space-y-2">{relationships.visible.map(renderRelationship)}</ul>}
             {relationships.inherited.length > 0 && <details key={iri} className="group mt-2 text-sm">
               <summary className="cursor-pointer text-muted-foreground">
-                <span className="group-open:hidden">Show inherited relationships</span>
-                <span className="hidden group-open:inline">Hide inherited relationships</span>
+                <span className="group-open:hidden">{t("showInheritedRelationships")}</span>
+                <span className="hidden group-open:inline">{t("hideInheritedRelationships")}</span>
               </summary>
               <ul className="mt-2 space-y-2">{relationships.inherited.map(renderRelationship)}</ul>
             </details>}

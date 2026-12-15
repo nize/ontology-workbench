@@ -13,6 +13,12 @@ describe("terms", () => {
     expect(term("individuals", "plain")).toBe("Items")
   })
 
+  it("keeps inheritance terminology in OWL mode and uses everyday labels in plain mode", () => {
+    const keys = ["showInherited", "showInheritedRelationships", "inheritedFrom"] as const
+    expect(keys.map(key => term(key, "plain"))).toEqual(["Broader context", "Show more relationships", "From"])
+    expect(keys.map(key => term(key, "owl"))).toEqual(["Show inherited", "Show inherited relationships", "Inherited from"])
+  })
+
   it("labels entity types, preferring the property kind", () => {
     expect(entityTypeLabel("class", "plain")).toBe("Type")
     expect(entityTypeLabel("class", "owl")).toBe("Class")

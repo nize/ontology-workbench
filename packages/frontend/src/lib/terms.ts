@@ -25,6 +25,11 @@ const TERMS = {
   instanceOf: { plain: "Is a", owl: "Instance of" },
   propertyAssertion: { plain: "Relationship", owl: "Property assertion" },
   copyIri: { plain: "Copy identifier", owl: "Copy IRI" },
+  inheritedFrom: { plain: "From", owl: "Inherited from" },
+  showInherited: { plain: "Broader context", owl: "Show inherited" },
+  hideInherited: { plain: "Hide broader context", owl: "Hide inherited" },
+  showInheritedRelationships: { plain: "Show more relationships", owl: "Show inherited relationships" },
+  hideInheritedRelationships: { plain: "Show fewer relationships", owl: "Hide inherited relationships" },
   // Search facets
   facetType: { plain: "Kind", owl: "Entity type" },
   facetPropertyKind: { plain: "Kind of property", owl: "Property kind" },
