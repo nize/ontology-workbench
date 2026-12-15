@@ -67,6 +67,7 @@ export function isSavedDiagram(value: unknown): value is SavedDiagram {
   if (!record(value) || value.version !== 1 || !graph(value.graph)
     || !record(value.positions) || !Object.values(value.positions).every(position)
     || !strings(value.hiddenIds) || !strings(value.expandedIds) || !strings(value.unfoldedIds)
+    || (value.allRowIds !== undefined && !strings(value.allRowIds))
     || !record(value.options) || typeof value.options.cardinalities !== 'boolean' || typeof value.options.uml !== 'boolean'
     || !record(value.layoutPreferences)
     || !Object.values(value.layoutPreferences).every(dir =>

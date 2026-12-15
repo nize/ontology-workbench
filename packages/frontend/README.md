@@ -32,8 +32,10 @@ The URL records the chosen method. Named diagrams keep their original selection 
 
 Click a node to inspect it in the details panel. Hover over the node or focus its title with the keyboard to add its neighbors, focus the diagram there, or hide it. Drag the node title to move it. Drag the background to pan, or use the wheel to zoom. The bottom-right controls arrange and fit the diagram.
 
-The graph view shows classes as rounded rectangles and individuals as violet ovals. Neighborhoods preview inherited fields when the declaring class is absent. Elevator pitch starts with fields folded. Click the field count on a node to see its declarations. Cardinalities appear near the target ends of the arrows.
+By default, nodes show just their names. Classes are rounded rectangles and individuals are violet ovals. Select a node to inspect its properties in the details panel.
 
-Open **View** to toggle cardinalities, switch to UML cards, and choose a source-to-target direction for a relationship. Layout preferences are stored per workspace in the browser. UML cards can fold part relationships and individual memberships into rows. Use **Unfold members** to display those nodes and relationships on the canvas.
+Turn on **View → Compact mode** to show properties inside classes. Leaf parts move into their wholes, and individual values move into their classifiers or enumerations. Shared members, the diagram focus, expanded nodes and members with other visible links stay on the canvas. Click an inline member to inspect it. Use **Show more** to read a longer list, or **Show as nodes** to restore the member nodes and their arrows for one class. **Fold members** brings them back inside.
 
-Open **Diagrams** to save or load a named snapshot of the current workspace. Snapshots include the graph as displayed at save time, node positions, zoom and pan, hidden and expanded nodes, UML folds, and layout preferences.
+**View** also lets you toggle cardinalities and choose a source-to-target direction for a relationship. Cardinalities appear near arrow targets or beside inline members. Layout preferences are stored per workspace in the browser.
+
+Open **Diagrams** to save or load a named snapshot of the current workspace. Snapshots include the graph, node positions, zoom and pan, hidden and expanded nodes, compact mode, member lists and layout preferences.

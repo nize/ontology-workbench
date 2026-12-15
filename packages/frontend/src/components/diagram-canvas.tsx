@@ -18,7 +18,6 @@ export interface CanvasHandle {
 }
 
 interface Props {
-  uml: boolean
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   preferences: LayoutPreferences
@@ -30,6 +29,7 @@ interface Props {
   onFocus(iri: string): void
   onExpand(node: CanvasNode): void
   onFold(id: string): void
+  onMore(id: string): void
   onHide(id: string): void
 }
 
@@ -94,7 +94,7 @@ function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positi
 }
 
 export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
-  { uml, nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onHide }, ref
+  { nodes, edges, preferences, saved, selected, busy, expanded, onSelect, onFocus, onExpand, onFold, onMore, onHide }, ref
 ) {
   const revealType = React.useContext(RevealType)
   const surface = React.useRef<HTMLDivElement>(null)
@@ -121,22 +121,22 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     const commit = () => { last.current = { preferences: key, revision, sizes } }
     setError(false)
     if (!full && nodes.every(n => latest.current[n.id])) {
-      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current, !uml))
+      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current, true))
       commit()
       return
     }
-    layoutDiagram(nodes, edges, preferences, uml ? "uml" : "graph").then(planned => {
+    layoutDiagram(nodes, edges, preferences, "graph").then(planned => {
       if (!active || !surface.current) return
       const first = !previous && !Object.keys(latest.current).length
       const placed = full || first ? { ...latest.current, ...planned } : placeAdditions(nodes, planned, latest.current, edges)
       moveNodes(placed)
-      if (first || full) setCamera(fitCamera(nodes, placed, surface.current, !uml))
+      if (first || full) setCamera(fitCamera(nodes, placed, surface.current, true))
       commit()
     }).catch(cause => {
       if (active) { console.error("Diagram layout failed", cause); setError(true) }
     })
     return () => { active = false }
-  }, [nodes, edges, preferences, revision, saved, moveNodes, uml])
+  }, [nodes, edges, preferences, revision, saved, moveNodes])
 
   React.useImperativeHandle(ref, () => ({
     geometry: () => nodes.every(n => positions[n.id]) ? { positions, viewport: camera } : null,
@@ -157,7 +157,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
 
   const boxes = React.useMemo(() => nodes.filter(n => positions[n.id]).map(n => ({ ...n, ...positions[n.id] })), [nodes, positions])
   const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]),
-    preferences, uml ? "uml" : "graph"), [boxes, edges, positions, preferences, uml])
+    preferences, "graph"), [boxes, edges, positions, preferences])
 
   function start(event: React.PointerEvent, id?: string) {
     if (event.button !== 0 || !event.isPrimary) return
@@ -187,7 +187,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       setCamera(prev => scaleAt(prev, p, factor))
     }
   }
-  return <div ref={surface} aria-label="Diagram canvas" className={cn("diagram-surface relative min-h-0 flex-1 touch-none overflow-hidden", !uml && "diagram-graph")}
+  return <div ref={surface} aria-label="Diagram canvas" className="diagram-surface diagram-graph relative min-h-0 flex-1 touch-none overflow-hidden"
     onPointerDown={e => start(e)} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
     onClickCapture={e => { if (suppressClick.current) { e.stopPropagation(); suppressClick.current = false } }}>
     <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.zoom})` }}>
@@ -228,9 +228,8 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
         <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
           style={{ height: node.titleHeight }} title={`${node.label}\n${node.iri}`} aria-label={`Select ${node.label}`}
           aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
-          {node.stereotype && <span className="text-[11px] font-normal text-muted-foreground">{node.stereotype}</span>}
           <span className="flex max-w-full items-center gap-1">
-            {node.isCenter && <Crosshair aria-label="Focus" className={uml ? "h-3 w-3 shrink-0" : "sr-only"} />}
+            {node.isCenter && <Crosshair aria-label="Focus" className="sr-only" />}
             <span className="diagram-node-label truncate">{node.label}</span>
           </span>
         </button>
@@ -238,9 +237,12 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
           onClick={() => onSelect((row.iri ?? row.provenance)!)}
           title={row.text + (row.provenance ? ` · Inherited from ${row.provenance}` : "")}
           className={cn("diagram-field block h-[21px] w-full truncate border-t px-2.5 text-left text-xs enabled:hover:bg-muted",
+            row.iri && selected === row.iri && "bg-sky-200 dark:bg-sky-800",
             row.provenance && "italic text-muted-foreground")}>
           {row.provenance && <span aria-label="Inherited">↳ </span>}{row.text}
         </button>)}
+        {node.moreLabel && <button className="diagram-fold block w-full text-sky-700 hover:bg-muted dark:text-sky-300"
+          onClick={() => onMore(node.id)}>{node.moreLabel}</button>}
         {node.foldLabel && <button className="diagram-fold block h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
           onClick={() => onFold(node.id)}>{node.foldLabel}</button>}
         <div className="diagram-node-actions absolute -top-7 right-0 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex">

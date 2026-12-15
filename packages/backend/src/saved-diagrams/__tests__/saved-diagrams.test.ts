@@ -28,7 +28,7 @@ describe('SavedDiagramsService', () => {
     const diagrams = new SavedDiagramsService(repository);
     await diagrams.save(state, name, 'urn:workspace:one');
     await diagrams.save(state, name, 'urn:workspace:two');
-    const edited = { ...state, positions: { b: { x: -8.5, y: 17 } } };
+    const edited = { ...state, allRowIds: ['a'], positions: { b: { x: -8.5, y: 17 } } };
     await diagrams.save(edited, name, 'urn:workspace:one');
     const reader = new SavedDiagramsService(repository);
     expect(await reader.load(name, 'urn:workspace:one')).toEqual(edited);
@@ -42,6 +42,7 @@ describe('SavedDiagramsService', () => {
     const diagrams = new SavedDiagramsService(new OxigraphLocalRepository());
     await diagrams.save(state, name);
     await expect(diagrams.save(state, '   ')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(diagrams.save({ ...state, allRowIds: [1] }, name)).rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, version: 2 }, name)).rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes: [] } }, name))
       .rejects.toBeInstanceOf(BadRequestException);

@@ -9,6 +9,8 @@ export interface SavedDiagram {
   hiddenIds: string[];
   expandedIds: string[];
   unfoldedIds: string[];
+  allRowIds?: string[];
+  /** Version 1 stores compact mode under the original uml key. */
   options: { cardinalities: boolean; uml: boolean };
   layoutPreferences: Record<string, 'up' | 'down' | 'left' | 'right'>;
 }

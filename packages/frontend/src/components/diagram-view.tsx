@@ -96,16 +96,17 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
   const [hidden, setHidden] = React.useState(() => new Set(saved?.hiddenIds))
   const [expanded, setExpanded] = React.useState(() => new Set(saved?.expandedIds))
   const [unfolded, setUnfolded] = React.useState(() => new Set(saved?.unfoldedIds))
+  const [allRows, setAllRows] = React.useState(() => new Set(saved?.allRowIds))
   const [busy, setBusy] = React.useState(new Set<string>())
   const [error, setError] = React.useState("")
-  const [options, setOptions] = React.useState<ViewOptions>(saved?.options ?? { cardinalities: false, uml: false })
+  const [options, setOptions] = React.useState<ViewOptions>({ cardinalities: saved?.options.cardinalities ?? false, compact: saved?.options.uml ?? false })
   const [defaults, storePreferences] = useRelationshipPreferences(scope)
   const [localPrefs, setLocalPrefs] = React.useState(saved?.layoutPreferences)
   const preferences = localPrefs ?? defaults
   const canvas = React.useRef<CanvasHandle>(null)
   const client = useQueryClient()
-  const visible = React.useMemo(() => presentDiagram(graph, hidden, unfolded, options, expanded),
-    [graph, hidden, unfolded, options, expanded])
+  const visible = React.useMemo(() => presentDiagram(graph, hidden, unfolded, options, expanded, allRows),
+    [graph, hidden, unfolded, options, expanded, allRows])
   const centerLabel = graph.nodes.find(n => n.isCenter)?.label
   function toggle(prev: Set<string>, id: string) {
     const next = new Set(prev)
@@ -126,7 +127,8 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
   }
   function snapshot(): SavedDiagram | null {
     const geometry = canvas.current?.geometry()
-    return geometry ? { version: 1, graph, ...geometry, options, layoutPreferences: preferences,
+    return geometry ? { version: 1, graph, ...geometry, layoutPreferences: preferences,
+      options: { cardinalities: options.cardinalities, uml: options.compact }, allRowIds: [...allRows],
       hiddenIds: [...hidden], unfoldedIds: [...unfolded], expandedIds: [...expanded] } : null
   }
   return <section aria-label="Ontology diagram" className="relative flex h-full min-h-[20rem] flex-col rounded-md border bg-background">
@@ -148,16 +150,19 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
             </label>}
             <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.cardinalities}
               onChange={e => setOptions({ ...options, cardinalities: e.target.checked })} /> Show cardinalities</label>
-            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.uml}
-              onChange={e => setOptions({ ...options, uml: e.target.checked })} /> UML class view</label>
+            <div>
+              <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={options.compact}
+                onChange={e => setOptions({ ...options, compact: e.target.checked })} /> Compact mode</label>
+              <p className="ml-5 mt-1 text-[11px] text-muted-foreground">Show properties, parts and classifier values inside their classes where possible.</p>
+            </div>
             <RelationshipPreferences edges={graph.edges} preferences={preferences} onChange={p => { setLocalPrefs(p); storePreferences(p) }} />
             <details className="border-t pt-2 text-xs">
               <summary className="cursor-pointer font-medium">Legend</summary>
               <dl className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
-                <dt className={options.uml ? "text-center" : "h-3 rounded-sm border-2 border-sky-600 bg-sky-100 dark:border-sky-400 dark:bg-sky-900"}>{options.uml && "⊙"}</dt><dd>Diagram focus</dd>
+                <dt className="h-3 rounded-sm border-2 border-sky-600 bg-sky-100 dark:border-sky-400 dark:bg-sky-900" /><dd>Diagram focus</dd>
                 <dt className="h-3 rounded-sm border-2 border-sky-600" /><dd>Selected node</dd>
                 <dt className="h-3 rounded-sm border bg-card" /><dd>{t("class")}</dd>
-                <dt className={options.uml ? "h-3 rounded-sm border border-violet-400" : "h-3 rounded-[50%] border border-violet-600 bg-violet-50 dark:border-violet-400 dark:bg-violet-950"} /><dd>{t("individual")}</dd>
+                <dt className="h-3 rounded-[50%] border border-violet-600 bg-violet-50 dark:border-violet-400 dark:bg-violet-950" /><dd>{t("individual")}</dd>
                 <dt className="text-center">▷</dt><dd>Superclass or type</dd>
                 <dt className="border-t border-dashed" /><dd>Inherited or instance link</dd>
                 <dt className="border-t-2 border-dotted border-amber-600" /><dd>Path through a hidden node</dd>
@@ -170,8 +175,9 @@ function DiagramEditor({ initial, saved, name, scope, lang, selected, open, over
     </header>
     {graph.overviewMethod === "pitch" && <OverviewHighlights {...visible} select={select} />}
     {error && <div role="alert" className="border-b px-3 py-1 text-xs text-destructive">{error}</div>}
-    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} uml={options.uml} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
+    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} preferences={preferences} saved={saved} selected={selected} expanded={expanded}
       busy={busy} onSelect={select} onFocus={focus} onExpand={expand} onFold={id => setUnfolded(prev => toggle(prev, id))}
+      onMore={id => setAllRows(prev => toggle(prev, id))}
       onHide={id => setHidden(prev => new Set(prev).add(id))} /></CanvasBoundary>
     {(graph.center || !graph.nodes.length || hidden.size > 0) && <footer className="relative flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
       <span>{!graph.center && !graph.nodes.length ? "This ontology contains no named classes."
