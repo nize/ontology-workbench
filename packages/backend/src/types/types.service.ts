@@ -390,6 +390,7 @@ export class TypesService {
         iri,
         label: node?.label ?? fallbackLabel(iri),
         primaryParent: node?.primaryParent ?? null,
+        parents: multipleParents(node, tree),
         childCount,
         hasChildren,
         individualCount: tree.individualCounts.get(iri) ?? 0,
@@ -397,6 +398,12 @@ export class TypesService {
       } satisfies TypeTreeNode;
     });
   }
+}
+
+function multipleParents(node: RawClassNode | undefined, tree: MaterializedTree) {
+  if (!node || node.parents.size < 2) return undefined;
+  const label = (iri: string) => tree.nodes.get(iri)?.label ?? fallbackLabel(iri);
+  return [...node.parents].sort((a, b) => compareIris(a, b, label)).map(iri => ({ iri, label: label(iri) }));
 }
 
 /** Find a shortest displayed root path, breaking ties in tree order. */
@@ -464,6 +471,7 @@ export function filterMaterializedTree(tree: MaterializedTree, needle: string): 
         iri,
         label: labelOf(iri),
         primaryParent: node?.primaryParent ?? null,
+        parents: multipleParents(node, tree),
         childCount,
         hasChildren: childCount > 0,
         individualCount: tree.individualCounts.get(iri) ?? 0,

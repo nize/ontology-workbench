@@ -7,6 +7,8 @@ export interface TypeTreeNode {
   childCount: number;
   /** Number of named individuals declared by rdf:type or owl:oneOf for this class. */
   individualCount?: number;
+  /** Direct parents in display order, included for multiply inherited classes. */
+  parents?: { iri: string; label: string }[];
   primaryParent?: string | null;
   /** Set on filtered trees: true when the label matched, false for ancestors kept for context. */
   matched?: boolean;

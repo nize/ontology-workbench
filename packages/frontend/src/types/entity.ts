@@ -47,7 +47,7 @@ export interface EntityDetails {
   annotations: EntityAnnotation[];
   comment: LiteralValue;
   superclasses: string[];
-  ancestors?: { iri: string; distance: number; label?: string }[];
+  ancestors?: { iri: string; distance: number; label?: string; otherLabels?: string[] }[];
   restrictions: Restriction[];
   inheritedRestrictions?: (Restriction & { inheritedFrom: string })[];
   properties?: ClassProperty[];

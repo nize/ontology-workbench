@@ -3,6 +3,8 @@
 import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
 import { Check, Copy, Diamond, ListTree, Loader2 } from "lucide-react"
+import Link from "next/link"
+import { definitionLinks } from "@/lib/definition-links"
 import { useRouter, useSearchParams } from "next/navigation"
 
 import { RevealType } from "./hierarchy-navigation"
@@ -19,7 +21,7 @@ import { entityRelationships, type RelationshipFacts } from "@/lib/entity-relati
 import { splitInheritedValues } from "@/lib/inherited-values"
 import { readCenter } from "@/lib/url-state"
 import { emitToast } from "@/lib/toast-events"
-import { entityTypeLabel, isBuiltInVocabulary, plainDatatype, owlRestrictionPredicate, restrictionQualifier } from "@/lib/terms"
+import { entityTypeLabel, isBuiltInVocabulary, plainAttributeName, plainDatatype, owlRestrictionPredicate, restrictionQualifier } from "@/lib/terms"
 import { EntityDetails, LiteralValue, Restriction } from "@/types/entity"
 
 interface EntityDetailsPanelProps {
@@ -45,14 +47,15 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
     router.push(`?${params.toString()}`)
   }
 
-  const inspectOrigin = (origin: string) => {
+  const originHref = (origin: string) => {
     const params = new URLSearchParams(searchParams.toString())
     const center = readCenter(searchParams)
     if (center) params.set("center", center)
     params.set("entity", origin)
     params.set("details", "on")
-    router.push(`?${params.toString()}`)
+    return `?${params.toString()}`
   }
+  const inspectOrigin = (origin: string) => router.push(originHref(origin))
 
   // In plain mode drop owl:Class / owl:NamedIndividual and friends; they only restate the badge.
   const visibleTypes = (entity?.types ?? []).filter((type) => !plain || !isBuiltInVocabulary(type))
@@ -168,7 +171,15 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
             {term.language && <Badge variant="outline" className="mr-2">{term.language}</Badge>}
             {term.type === "iri" && /^https?:\/\//i.test(term.value)
               ? <a href={term.value} target="_blank" rel="noreferrer" className="underline">{term.value}</a>
-              : <span lang={term.language} title={term.datatype}>{term.value}</span>}
+              : <span lang={term.language} title={term.datatype}>
+                  {term.type === "literal" && (predicate === definition || predicate === "http://www.w3.org/2000/01/rdf-schema#comment")
+                    ? definitionLinks(term.value, entity.ancestors ?? [], term.inheritedFrom).map((part, index) =>
+                      part.iri ? <Link key={index} href={originHref(part.iri)} prefetch={false} title={part.iri}
+                        className="text-blue-700 underline underline-offset-2 hover:decoration-2 dark:text-blue-300">
+                        {part.text}
+                      </Link> : part.text)
+                    : term.value}
+                </span>}
           </div>
         ))
         return plain ? (
@@ -204,6 +215,18 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
               <CopyIriButton iri={entity.iri} label={t("copyIri")} />
             </div>
           </div>
+          {plain && directParents.length > 0 && (
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+              <span className="text-muted-foreground">{t("superclasses")}</span>
+              {directParents.map(parent => (
+                <button key={parent} type="button" title={parent}
+                  className="max-w-full text-left font-medium text-primary underline underline-offset-2 hover:decoration-2"
+                  onClick={() => navigateToEntity(parent)}>
+                  {ancestors.get(parent)?.label?.trim() || plainAttributeName(iriDisplayName(parent))}
+                </button>
+              ))}
+            </div>
+          )}
           {entity.type === "class" && revealType && (
             <button type="button" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
               onClick={() => revealType(entity.iri)}><ListTree size={15} />Show in type hierarchy</button>
@@ -215,10 +238,10 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
         {renderAnnotations()}
 
         {/* Superclasses */}
-        {entity.superclasses && entity.superclasses.length > 0 && (
+        {!plain && directParents.length > 0 && (
           <Section title={t("superclasses")}>
             <div className="flex flex-wrap gap-2">
-              {entity.superclasses.map((sc) => (
+              {directParents.map((sc) => (
                 <EntityChip key={sc} iri={sc} onClick={() => navigateToEntity(sc)} />
               ))}
             </div>
@@ -366,15 +389,6 @@ function Section({ title, children }: { title: React.ReactNode; children: React.
       {children}
     </div>
   )
-}
-
-function plainAttributeName(name: string): string {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
-    .split(" ")
-    .map(word => /^[A-Z][a-z]/.test(word) ? word.toLowerCase() : word)
-    .join(" ")
 }
 
 function iriDisplayName(iri: string): string {

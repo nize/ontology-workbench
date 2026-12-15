@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_VOCABULARY, entityTypeLabel, owlRestrictionPredicate, restrictionQualifier, term } from "../lib/terms"
+import { DEFAULT_VOCABULARY, entityTypeLabel, owlRestrictionPredicate, plainAttributeName, restrictionQualifier, term } from "../lib/terms"
 
 describe("terms", () => {
   it("defaults to plain wording", () => {
     expect(DEFAULT_VOCABULARY).toBe("plain")
+  })
+
+  it("reads unlabeled parent names as words while preserving acronyms", () => {
+    expect(plainAttributeName("LegalPerson")).toBe("legal person")
+    expect(plainAttributeName("USLegalEntity")).toBe("US legal entity")
   })
 
   it("words section titles per vocabulary", () => {

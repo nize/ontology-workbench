@@ -3,7 +3,7 @@
 import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
 import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
-import { ChevronRight, ChevronDown, Search, Diamond } from "lucide-react"
+import { ChevronRight, ChevronDown, Search, Diamond, GitFork } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import { TypeTreeNode } from "@acme/shared"
@@ -21,7 +21,7 @@ import {
 import { fetchTypeTree, typeTreeQueryKey, useFilteredTypeTree, useTypeTree } from "@/hooks/use-type-tree"
 import { useDebounce } from "@/hooks/use-debounce"
 import { apiGetJson } from "@/lib/api"
-import { flattenFilteredTree, pathAtRow } from "@/lib/type-tree-filter"
+import { branchKey, flattenFilteredTree, pathAtRow, revealBranches } from "@/lib/type-tree-filter"
 import { entityQueryKey, fetchEntity, ENTITY_QUERY_STALE_TIME_MS } from "@/hooks/use-entity"
 import { useIndividuals } from "@/hooks/use-individuals"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
@@ -33,6 +33,7 @@ const TREE_INDIVIDUALS_PAGE_SIZE = 20
 
 interface FlattenedNode extends TypeTreeNode {
   rowKind: "class"
+  branch: string
   depth: number
   isExpanded: boolean
   areChildrenLoaded?: boolean
@@ -106,25 +107,24 @@ export function TypeNavigator({ scope, visible, selected, request }: {
     setRequestedIndividualPages((prev) => ({ ...prev, [classIri]: (prev[classIri] ?? 1) + 1 }))
   }
   
-  // This is a bit of a hack to trigger fetches. In a real app, we might use useQueries or a more sophisticated cache manager.
-  // For now, we'll just use a separate component to fetch children when expanded.
-  
-  const toggleExpand = (node: TypeTreeNode) => {
-    const newExpanded = new Set(expandedNodes)
-    if (newExpanded.has(node.iri)) {
-      newExpanded.delete(node.iri)
-    } else {
-      newExpanded.add(node.iri)
-    }
-    setExpandedNodes(newExpanded)
+  // Filter matches start open. Keep their overrides separate from ordinary browsing.
+  const [collapsedMatches, setCollapsedMatches] = React.useState(new Set<string>())
+  React.useEffect(() => setCollapsedMatches(new Set()), [trimmedFilter])
+  const toggleExpand = (node: FlattenedNode) => {
+    const update = isFiltering ? setCollapsedMatches : setExpandedNodes
+    update(previous => {
+      const next = new Set(previous)
+      if (!next.delete(node.branch)) next.add(node.branch)
+      return next
+    })
   }
 
   const { rows: flattenTree, individualClasses } = React.useMemo(() => {
     const rows: TreeRow[] = []
     const classesWithIndividuals = new Set<string>()
     if (isFiltering) {
-      for (const { node, depth } of flattenFilteredTree(filtered.data ?? [])) {
-        rows.push({ ...node, rowKind: "class", depth, isExpanded: node.children.length > 0, areChildrenLoaded: true })
+      for (const { node, depth, key } of flattenFilteredTree(filtered.data ?? [], collapsedMatches)) {
+        rows.push({ ...node, rowKind: "class", depth, branch: key, isExpanded: node.children.length > 0 && !collapsedMatches.has(key), areChildrenLoaded: true })
       }
       return { rows, individualClasses: [] as string[] }
     }
@@ -134,12 +134,13 @@ export function TypeNavigator({ scope, visible, selected, request }: {
     const traverse = (nodes: TypeTreeNode[], depth: number) => {
       for (const node of nodes) {
         if (ancestors.has(node.iri)) continue
-        const isExpanded = expandedNodes.has(node.iri)
+        const branch = branchKey([...ancestors, node.iri])
+        const isExpanded = expandedNodes.has(branch)
         const loaded = loadedChildren[node.iri]
         const children = loaded || node.children || []
         const areChildrenLoaded = !!loaded || (!!node.children && node.children.length > 0)
 
-        rows.push({ ...node, rowKind: "class", depth, isExpanded, areChildrenLoaded })
+        rows.push({ ...node, rowKind: "class", depth, branch, isExpanded, areChildrenLoaded })
 
         if (!isExpanded) continue
 
@@ -173,7 +174,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
 
     traverse(rootNodes, 0)
     return { rows, individualClasses: [...classesWithIndividuals] }
-  }, [rootNodes, expandedNodes, loadedChildren, loadedIndividuals, isFiltering, filtered.data])
+  }, [rootNodes, expandedNodes, loadedChildren, loadedIndividuals, isFiltering, filtered.data, collapsedMatches])
 
   const list = React.useRef<VirtuosoHandle>(null)
   const [listHeight, setListHeight] = React.useState(0)
@@ -229,7 +230,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
       })] as const))
       if (!active) return
       setLoadedChildren(prev => ({ ...prev, ...Object.fromEntries(branches) }))
-      setExpandedNodes(prev => new Set([...prev, ...parents]))
+      setExpandedNodes(prev => new Set([...prev, ...revealBranches(path)]))
       setScrollPath(path)
     }
     reveal(selected).catch(() => { if (active) setNotice("Could not reveal this type in the hierarchy.") })
@@ -361,7 +362,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
                     selected={selected === row.iri}
                     node={row}
                     isFiltered={isFiltering}
-                    onToggle={() => { if (!isFiltering) toggleExpand(row) }}
+                    onToggle={() => toggleExpand(row)}
                     onClick={() => handleNodeClick(row.iri, index)}
                     onHover={() => handleNodeHover(row.iri)}
                     onLoadChildren={(children) => setLoadedChildren(prev => {
@@ -418,7 +419,6 @@ function NodeItem({
   onLoadChildren
 }: { 
   node: FlattenedNode; 
-  /** Filtered rows are a fixed, fully open tree: only show chevrons on branches that have rows below. */
   selected: boolean;
   isFiltered?: boolean;
   onToggle: () => void; 
@@ -427,6 +427,8 @@ function NodeItem({
   onLoadChildren: (children: TypeTreeNode[]) => void;
 }) {
   const { t } = useVocabulary()
+  const parents = node.parents ?? []
+  const parentTitle = [t("superclasses"), ...parents.map(p => p.label)].join("\n")
   // If expanded and no children loaded yet, fetch them
   // We use a separate component to handle the query hook
   
@@ -442,14 +444,15 @@ function NodeItem({
             variant="ghost" 
             size="icon" 
             aria-label={`${node.isExpanded ? "Collapse" : "Expand"} ${node.label}`}
-            disabled={isFiltered || !isExpandable(node)}
+            aria-expanded={node.isExpanded}
+            disabled={isFiltered ? !node.children.length : !isExpandable(node)}
             className="h-4 w-4 p-0 mr-1 hover:bg-transparent"
             onClick={(e) => {
               e.stopPropagation()
               onToggle()
             }}
           >
-            {(isFiltered ? node.isExpanded : isExpandable(node)) ? (
+            {(isFiltered ? node.children.length > 0 : isExpandable(node)) ? (
               node.isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />
             ) : (
               <span className="w-3 h-3" />
@@ -457,9 +460,17 @@ function NodeItem({
           </Button>
           
           <button type="button" aria-current={selected || undefined} onClick={onClick} className="truncate flex-1 flex items-center gap-2 text-left">
-            <span className={node.matched === false ? "text-muted-foreground" : node.matched ? "font-medium" : undefined}>
+            <span className="truncate"><span className={node.matched === false ? "text-muted-foreground" : node.matched ? "font-medium" : undefined}>
               {node.label}
-            </span>
+            </span></span>
+            {parents.length > 1 && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-blue-700 dark:text-blue-300"
+                title={parentTitle}>
+                <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
+                <span aria-hidden="true">{parents.length}</span>
+                <span className="sr-only">{parentTitle}</span>
+              </span>
+            )}
             {node.childCount > 0 && (
                <span className="text-xs text-muted-foreground" title={t("subclasses")}>({node.childCount})</span>
             )}
@@ -510,13 +521,13 @@ function ChildrenFetcher({ iri, onLoaded }: { iri: string, onLoaded: (children: 
 function rowKey(row: TreeRow, index: number): string {
   switch (row.rowKind) {
     case "class":
-      return `c|${index}|${row.iri}`
+      return `c|${row.branch}`
     case "individual":
       return `i|${index}|${row.iri}`
     case "loading":
-      return `l|${row.key}`
+      return `l|${index}|${row.key}`
     case "more":
-      return `m|${row.classIri}`
+      return `m|${index}|${row.classIri}`
   }
 }
 

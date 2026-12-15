@@ -132,6 +132,12 @@ describe('TypesService', () => {
       const partyChildren = await service.getTypeTree(PARTY_IRI, 2, WORKSPACE_IRI);
       const underParty = partyChildren.find((node) => node.iri === CROSS_LISTED_IRI);
       expect(underParty?.primaryParent).toBe(ACCOUNT_IRI);
+      const parents = [{ iri: ACCOUNT_IRI, label: 'Account' }, { iri: PARTY_IRI, label: 'Party' }];
+      expect(crossListed?.parents).toEqual(parents);
+      expect(underParty?.parents).toEqual(parents);
+      const filtered = await service.filterTypeTree('Cross Listed', WORKSPACE_IRI);
+      const matches = filtered.flatMap(root => root.children.flatMap(branch => branch.children));
+      expect(matches.map(match => match.parents)).toEqual([parents, parents]);
       expect(underParty?.children.length).toBe(0);
       expect(underParty?.hasChildren).toBe(false);
     });

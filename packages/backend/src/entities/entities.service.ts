@@ -58,7 +58,7 @@ export interface EntityDetails {
   annotations: EntityAnnotation[];
   comment: LiteralValue;
   superclasses: string[];
-  ancestors: { iri: string; distance: number; label?: string }[];
+  ancestors: { iri: string; distance: number; label?: string; otherLabels?: string[] }[];
   restrictions: Restriction[];
   inheritedRestrictions: (Restriction & { inheritedFrom: string })[];
   properties: ClassProperty[];
@@ -414,9 +414,13 @@ export class EntitiesService {
       list.push(toLiteral(value));
       ancestorLabels.set(owner.value, list);
     }
-    const ancestors = queue.slice(1).map(iri => ({
-      iri, distance: distances.get(iri)!, label: pickByLanguage(ancestorLabels.get(iri) ?? [], lang)?.value
-    }));
+    const ancestors = queue.slice(1).map(iri => {
+      const names = ancestorLabels.get(iri) ?? [];
+      const label = pickByLanguage(names, lang)?.value;
+      // The panel displays definitions in every language, regardless of the preferred UI label.
+      const otherLabels = [...new Set(names.map(name => name.value))].filter(name => name !== label);
+      return { iri, distance: distances.get(iri)!, label, ...(otherLabels.length && { otherLabels }) };
+    });
     const classMetadata = metadata.get(iri);
     const restrictionList = classMetadata?.restrictions ?? [];
     const domainIris = this.normalizeIriSet(domain, 'domain');

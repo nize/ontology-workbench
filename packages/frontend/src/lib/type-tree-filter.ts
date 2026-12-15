@@ -1,17 +1,25 @@
 import type { TypeTreeNode } from "@acme/shared"
 
-/**
- * Depth-first rows for a server-filtered type tree. The tree arrives already
- * pruned to matches and their ancestors, so every branch is shown open.
- */
+// A class may occur under several branches, even with the same immediate parent.
+export function branchKey(path: readonly string[]): string {
+  return JSON.stringify(path)
+}
+
+export function revealBranches(path: string[]): string[] {
+  return path.slice(1).map((_, index) => branchKey(path.slice(0, index + 1)))
+}
+
 export function flattenFilteredTree(
-  nodes: TypeTreeNode[],
-  depth = 0
-): Array<{ node: TypeTreeNode; depth: number }> {
-  return nodes.flatMap((node) => [
-    { node, depth },
-    ...flattenFilteredTree(node.children, depth + 1),
-  ])
+  nodes: TypeTreeNode[], collapsed = new Set<string>(), parent: string[] = []
+): Array<{ node: TypeTreeNode; depth: number; key: string }> {
+  return nodes.flatMap(node => {
+    const path = [...parent, node.iri]
+    const key = branchKey(path)
+    return [
+      { node, depth: parent.length, key },
+      ...(collapsed.has(key) ? [] : flattenFilteredTree(node.children, collapsed, path)),
+    ]
+  })
 }
 
 /** Recover the exact occurrence selected in a depth-first, possibly multi-parent tree. */

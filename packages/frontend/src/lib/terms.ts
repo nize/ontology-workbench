@@ -129,3 +129,12 @@ export function owlRestrictionPredicate(r: Restriction): string {
     case "exact": return r.target || r.qualified ? "owl:qualifiedCardinality" : "owl:cardinality"
   }
 }
+
+export function plainAttributeName(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(" ")
+    .map(word => /^[A-Z][a-z]/.test(word) ? word.toLowerCase() : word)
+    .join(" ")
+}
