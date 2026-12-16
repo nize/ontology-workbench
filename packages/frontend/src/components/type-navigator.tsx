@@ -3,6 +3,7 @@
 import { scopeParams, type OntologyScope } from "@/lib/ontology-scope"
 import { useOntology } from "@/components/ontology-picker"
 import * as React from "react"
+import * as Tooltip from "@radix-ui/react-tooltip"
 import { ChevronRight, ChevronDown, Search, Diamond, GitFork } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
@@ -33,6 +34,7 @@ const TREE_INDIVIDUALS_PAGE_SIZE = 20
 
 interface FlattenedNode extends TypeTreeNode {
   rowKind: "class"
+  parentIri?: string
   branch: string
   depth: number
   isExpanded: boolean
@@ -123,15 +125,15 @@ export function TypeNavigator({ scope, visible, selected, request }: {
     const rows: TreeRow[] = []
     const classesWithIndividuals = new Set<string>()
     if (isFiltering) {
-      for (const { node, depth, key } of flattenFilteredTree(filtered.data ?? [], collapsedMatches)) {
-        rows.push({ ...node, rowKind: "class", depth, branch: key, isExpanded: node.children.length > 0 && !collapsedMatches.has(key), areChildrenLoaded: true })
+      for (const { node, depth, key, parentIri } of flattenFilteredTree(filtered.data ?? [], collapsedMatches)) {
+        rows.push({ ...node, rowKind: "class", depth, parentIri, branch: key, isExpanded: node.children.length > 0 && !collapsedMatches.has(key), areChildrenLoaded: true })
       }
       return { rows, individualClasses: [] as string[] }
     }
     if (!rootNodes) return { rows, individualClasses: [] as string[] }
 
     const ancestors = new Set<string>()
-    const traverse = (nodes: TypeTreeNode[], depth: number) => {
+    const traverse = (nodes: TypeTreeNode[], depth: number, parentIri?: string) => {
       for (const node of nodes) {
         if (ancestors.has(node.iri)) continue
         const branch = branchKey([...ancestors, node.iri])
@@ -140,14 +142,14 @@ export function TypeNavigator({ scope, visible, selected, request }: {
         const children = loaded || node.children || []
         const areChildrenLoaded = !!loaded || (!!node.children && node.children.length > 0)
 
-        rows.push({ ...node, rowKind: "class", depth, branch, isExpanded, areChildrenLoaded })
+        rows.push({ ...node, rowKind: "class", depth, parentIri, branch, isExpanded, areChildrenLoaded })
 
         if (!isExpanded) continue
 
         // Subclasses first...
         if (children.length > 0) {
           ancestors.add(node.iri)
-          traverse(children, depth + 1)
+          traverse(children, depth + 1, node.iri)
           ancestors.delete(node.iri)
         } else if (node.hasChildren && !areChildrenLoaded) {
           rows.push({ rowKind: "loading", key: `${node.iri}|children`, depth: depth + 1 })
@@ -182,6 +184,10 @@ export function TypeNavigator({ scope, visible, selected, request }: {
   const [results, setResults] = React.useState<{ query: string; index: number } | null>(null)
   const restore = React.useRef<number | null>(null)
   const [chosen, setChosen] = React.useState<string[] | null>(null)
+  const pendingJump = React.useRef<{ iri: string; parent: string } | null>(null)
+  const [jumpRequest, requestJump] = React.useReducer((n: number) => n + 1, 0)
+  const [destination, setDestination] = React.useState<string | null>(null)
+  const jumpPath = React.useRef<string[] | null>(null)
   const [scrollPath, setScrollPath] = React.useState<string[] | null>(null)
   const [notice, setNotice] = React.useState("")
   const consumed = React.useRef<typeof request>(null)
@@ -196,6 +202,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
       setResults({ query: filter, index: firstVisible.current })
       setFilter("")
     }
+    pendingJump.current = null
     setChosen([request.iri]) // a new request, including repeated reveals of the same type
   }, [visible, request, selected, isFiltering, filter])
 
@@ -203,22 +210,30 @@ export function TypeNavigator({ scope, visible, selected, request }: {
   React.useEffect(() => {
     setScrollPath(null)
     setNotice("")
-    if (!visible || isFiltering || !selected) return
+    const jump = pendingJump.current
+    if (!visible || isFiltering || (!selected && !jump)) return
     let active = true
     const scope = { ontology, workspace }
     async function reveal(iri: string) {
       const current = rowsRef.current
       const shown = current.findIndex(row => row.rowKind === "class" && row.iri === iri)
-      const path = chosen && chosen.length > 1 && chosen[chosen.length - 1] === iri ? chosen
-        : shown >= 0 ? pathAtRow(current, shown)
-        : await queryClient.fetchQuery({
-            queryKey: ["types", "path", iri, scope, lang],
-            queryFn: () => apiGetJson<string[]>(`/types/path?${scopeParams(scope, { iri, lang })}`, { telemetryKey: "types.path" }),
-            staleTime: 300_000,
-          })
+      const fetchPath = (id: string) => queryClient.fetchQuery({
+        queryKey: ["types", "path", id, scope, lang],
+        queryFn: () => apiGetJson<string[]>(`/types/path?${scopeParams(scope, { iri: id, lang })}`, { telemetryKey: "types.path" }),
+        staleTime: 300_000,
+      })
+      let path: string[]
+      if (jump) {
+        const parentIndex = current.findIndex(row => row.rowKind === "class" && row.iri === jump.parent)
+        const branch = parentIndex >= 0 ? pathAtRow(current, parentIndex) : await fetchPath(jump.parent)
+        path = branch.length && !branch.includes(iri) ? [...branch, iri] : []
+      } else {
+        path = chosen && chosen.length > 1 && chosen[chosen.length - 1] === iri ? chosen
+          : shown >= 0 ? pathAtRow(current, shown) : await fetchPath(iri)
+      }
       if (!active) return
       if (!path.length) {
-        if (request?.iri === iri) setNotice("This type has no location in the hierarchy.")
+        if (jump || request?.iri === iri) setNotice("This type has no location in the hierarchy.")
         return
       }
       const parents = path.slice(0, -1)
@@ -231,11 +246,15 @@ export function TypeNavigator({ scope, visible, selected, request }: {
       if (!active) return
       setLoadedChildren(prev => ({ ...prev, ...Object.fromEntries(branches) }))
       setExpandedNodes(prev => new Set([...prev, ...revealBranches(path)]))
+      jumpPath.current = jump ? path : null
+      setDestination(jump ? branchKey(path) : null)
       setScrollPath(path)
     }
-    reveal(selected).catch(() => { if (active) setNotice("Could not reveal this type in the hierarchy.") })
+    reveal(jump?.iri ?? selected!)
+      .catch(() => { if (active) setNotice("Could not reveal this type in the hierarchy.") })
+      .finally(() => { if (active && pendingJump.current === jump) pendingJump.current = null })
     return () => { active = false }
-  }, [selected, visible, isFiltering, chosen, request, ontology, workspace, lang, queryClient])
+  }, [selected, visible, isFiltering, chosen, jumpRequest, request, ontology, workspace, lang, queryClient])
 
   React.useEffect(() => {
     if (isFiltering) {
@@ -250,6 +269,13 @@ export function TypeNavigator({ scope, visible, selected, request }: {
       && row.iri === scrollPath[scrollPath.length - 1] && row.depth === scrollPath.length - 1
       && pathAtRow(flattenTree, i).every((iri, j) => iri === scrollPath[j]))
     if (index >= 0) {
+      if (jumpPath.current === scrollPath) {
+        const frame = requestAnimationFrame(() => {
+          list.current?.scrollToIndex({ index, align: "center" })
+          setScrollPath(null)
+        })
+        return () => cancelAnimationFrame(frame)
+      }
       // Wait until Virtuoso has committed the new data and measured its viewport.
       const frame = requestAnimationFrame(() => list.current?.scrollIntoView({
         index, done: () => setScrollPath(current => current === scrollPath ? null : current),
@@ -259,6 +285,8 @@ export function TypeNavigator({ scope, visible, selected, request }: {
   }, [scrollPath, flattenTree, isFiltering, isFilterPending, filtered.data, listHeight])
 
   const handleNodeClick = (iri: string, index?: number) => {
+    pendingJump.current = null
+    setDestination(null)
     if (index !== undefined) {
       setChosen(pathAtRow(flattenTree, index))
       if (isFiltering) {
@@ -347,6 +375,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
                   : "No types match this filter."}
           </div>
         ) : (
+        <Tooltip.Provider delayDuration={100} skipDelayDuration={350}>
         <Virtuoso
           style={{ height: '100%' }}
           ref={list}
@@ -360,6 +389,16 @@ export function TypeNavigator({ scope, visible, selected, request }: {
                 return (
                   <NodeItem
                     selected={selected === row.iri}
+                    destination={!isFiltering && destination === row.branch}
+                    onArrive={() => setDestination(null)}
+                    onJump={parent => {
+                      if (isFiltering) {
+                        setResults({ query: filter, index: firstVisible.current })
+                        setFilter("")
+                      }
+                      pendingJump.current = { iri: row.iri, parent }
+                      requestJump()
+                    }}
                     node={row}
                     isFiltered={isFiltering}
                     onToggle={() => toggleExpand(row)}
@@ -403,6 +442,7 @@ export function TypeNavigator({ scope, visible, selected, request }: {
             }
           }}
         />
+        </Tooltip.Provider>
         )}
       </div>
     </div>
@@ -412,6 +452,9 @@ export function TypeNavigator({ scope, visible, selected, request }: {
 function NodeItem({ 
   node, 
   selected,
+  destination,
+  onArrive,
+  onJump,
   isFiltered = false,
   onToggle, 
   onClick,
@@ -420,6 +463,9 @@ function NodeItem({
 }: { 
   node: FlattenedNode; 
   selected: boolean;
+  destination: boolean;
+  onArrive: () => void;
+  onJump: (parent: string) => void;
   isFiltered?: boolean;
   onToggle: () => void; 
   onClick: () => void;
@@ -427,11 +473,23 @@ function NodeItem({
   onLoadChildren: (children: TypeTreeNode[]) => void;
 }) {
   const { t } = useVocabulary()
-  const parents = node.parents ?? []
-  const parentTitle = [t("superclasses"), ...parents.map(p => p.label)].join("\n")
-  // If expanded and no children loaded yet, fetch them
-  // We use a separate component to handle the query hook
-  
+  const parents = (node.parents ?? []).filter(parent => parent.iri !== node.parentIri)
+  const parentTitle = "Also a kind of"
+  const [tooltipOpen, setTooltipOpen] = React.useState(false)
+  const [choosing, setChoosing] = React.useState(false)
+  const labelRef = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => {
+    if (destination) {
+      labelRef.current?.focus({ preventScroll: true })
+      onArrive()
+    }
+  }, [destination, onArrive])
+  const goTo = (parent: string) => {
+    setTooltipOpen(false)
+    setChoosing(false)
+    onJump(parent)
+  }
+
   return (
     <ContextMenu>
       <ContextMenuTrigger>
@@ -459,18 +517,45 @@ function NodeItem({
             )}
           </Button>
           
-          <button type="button" aria-current={selected || undefined} onClick={onClick} className="truncate flex-1 flex items-center gap-2 text-left">
+          <button type="button" ref={labelRef} aria-current={selected || undefined} onClick={onClick} className="min-w-0 truncate rounded-sm text-left focus:ring-2 focus:ring-ring">
             <span className="truncate"><span className={node.matched === false ? "text-muted-foreground" : node.matched ? "font-medium" : undefined}>
               {node.label}
             </span></span>
-            {parents.length > 1 && (
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-blue-700 dark:text-blue-300"
-                title={parentTitle}>
-                <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
-                <span aria-hidden="true">{parents.length}</span>
-                <span className="sr-only">{parentTitle}</span>
-              </span>
-            )}
+          </button>
+
+          {parents.length > 0 && (
+            <Tooltip.Root open={tooltipOpen && !choosing} onOpenChange={setTooltipOpen}>
+              <Tooltip.Trigger asChild>
+                <button type="button" aria-label={`${node.label} — ${parentTitle}: ${parents.map(p => p.label).join(", ")}`}
+                  className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100 focus-visible:ring-2 focus-visible:ring-ring dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
+                  aria-expanded={parents.length > 1 ? choosing : undefined}
+                  onClick={() => parents.length === 1 ? goTo(parents[0].iri) : setChoosing(!choosing)}>
+                  <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
+                  {node.parents?.length}
+                </button>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content side="right" sideOffset={7} collisionPadding={10}
+                  className="z-50 max-h-[min(60vh,var(--radix-tooltip-content-available-height))] max-w-[min(18rem,85vw)] overflow-y-auto rounded-lg border bg-popover px-3 py-2.5 text-sm text-popover-foreground shadow-lg [overflow-wrap:anywhere] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-100">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
+                    {parentTitle}
+                  </div>
+                  <ul className="space-y-1">
+                    {parents.map(parent => (
+                      <li key={parent.iri} className="flex items-start gap-2">
+                        <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-blue-500" />
+                        <button type="button" tabIndex={-1} className="text-left hover:underline"
+                          onClick={() => goTo(parent.iri)}>{parent.label}</button>
+                      </li>
+                    ))}
+                  </ul>
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          )}
+
+          <div className="ml-2 flex shrink-0 items-center gap-2">
             {node.childCount > 0 && (
                <span className="text-xs text-muted-foreground" title={t("subclasses")}>({node.childCount})</span>
             )}
@@ -483,12 +568,20 @@ function NodeItem({
                  {node.individualCount}
                </span>
             )}
-          </button>
-
+          </div>
           {node.isExpanded && node.hasChildren && !node.areChildrenLoaded && (
              <ChildrenFetcher iri={node.iri} onLoaded={onLoadChildren} />
           )}
         </div>
+        {choosing && (
+          <div className="mx-2 rounded-md border bg-popover p-2 text-sm" onKeyDown={event => {
+            if (event.key === "Escape") { setChoosing(false); labelRef.current?.focus() }
+          }}>
+            <div className="text-xs text-muted-foreground">{parentTitle}</div>
+            {parents.map(parent => <button key={parent.iri} type="button" className="block text-left text-primary hover:underline"
+              onClick={() => goTo(parent.iri)}>{parent.label}</button>)}
+          </div>
+        )}
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onClick={onClick}>

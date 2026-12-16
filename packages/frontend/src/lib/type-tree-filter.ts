@@ -11,12 +11,12 @@ export function revealBranches(path: string[]): string[] {
 
 export function flattenFilteredTree(
   nodes: TypeTreeNode[], collapsed = new Set<string>(), parent: string[] = []
-): Array<{ node: TypeTreeNode; depth: number; key: string }> {
+): Array<{ node: TypeTreeNode; depth: number; key: string; parentIri?: string }> {
   return nodes.flatMap(node => {
     const path = [...parent, node.iri]
     const key = branchKey(path)
     return [
-      { node, depth: parent.length, key },
+      { node, depth: parent.length, key, parentIri: parent[parent.length - 1] },
       ...(collapsed.has(key) ? [] : flattenFilteredTree(node.children, collapsed, path)),
     ]
   })

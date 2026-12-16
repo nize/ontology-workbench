@@ -52,3 +52,9 @@ it("collapses a filtered occurrence without hiding the other branch", () => {
   expect(rows.map(row => row.node.label)).toEqual(["A", "Shared", "B", "Shared", "Leaf"])
   expect(rows[1].key).not.toBe(rows[3].key)
 })
+
+it("identifies the current parent separately for each occurrence in filtered results", () => {
+  const shared = node("Shared")
+  const rows = flattenFilteredTree([node("A", [shared]), node("B", [shared])])
+  expect(rows.filter(row => row.node === shared).map(row => row.parentIri)).toEqual(["urn:x:A", "urn:x:B"])
+})
