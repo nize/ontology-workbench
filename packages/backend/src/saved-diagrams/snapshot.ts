@@ -59,6 +59,8 @@ function graph(value: unknown): boolean {
       || typeof edge.target !== 'string' || !nodeIds.has(edge.target)
       || typeof edge.property !== 'string' || typeof edge.kind !== 'string' || !edgeKinds.includes(edge.kind)
       || (edge.transitive !== undefined && typeof edge.transitive !== 'boolean')
+      || (edge.inverse !== undefined && (!record(edge.inverse)
+        || typeof edge.inverse.property !== 'string' || typeof edge.inverse.label !== 'string'))
       || !optionalString(edge.label) || !optionalString(edge.inheritedFrom) || !optionalCount(edge.cardinality)) {
       return false;
     }

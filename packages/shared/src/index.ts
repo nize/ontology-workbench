@@ -146,6 +146,8 @@ export interface DiagramEdge {
   kind: DiagramEdgeKind;
   /** The property is explicitly declared as an owl:TransitiveProperty. */
   transitive?: boolean;
+  /** The declared opposite of the property. It names the link when read from its target to its source. */
+  inverse?: { property: string; label: string };
   inheritedFrom?: string;
   cardinality?: number;
 }

@@ -7,13 +7,12 @@ import type { SavedDiagram } from "@acme/shared"
 import { RevealType } from "./hierarchy-navigation"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu"
 import { Button } from "@/components/ui/button"
-import { layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point } from "@/lib/diagram-layout"
+import { cardsAt, extendLayout, layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point, type Positions } from "@/lib/diagram-layout"
 import { LABEL_LINE_HEIGHT } from "@/lib/diagram-routing"
-import { INITIAL_NODE_LIMIT, type CanvasNode, type CanvasEdge } from "@/lib/diagram-presentation"
+import { INITIAL_NODE_LIMIT, type CanvasNode, type CanvasEdge, type ViewOptions } from "@/lib/diagram-presentation"
 import { cn } from "@/lib/utils"
 
 type Camera = NonNullable<SavedDiagram["viewport"]>
-type Positions = Record<string, Point>
 export interface CanvasHandle {
   geometry(): { positions: Positions; viewport: Camera } | null
 }
@@ -22,6 +21,7 @@ interface Props {
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   counts: ReadonlyMap<string, number>
+  options: ViewOptions
   preferences: LayoutPreferences
   saved?: SavedDiagram
   selected?: string
@@ -35,21 +35,19 @@ interface Props {
 
 const initialCamera = { x: 0, y: 0, zoom: 1 }
 
-function fitCamera(nodes: CanvasNode[], positions: Positions, container: HTMLDivElement, frameFocus = false): Camera {
-  const placed = nodes.filter(n => positions[n.id])
-  if (!placed.length) return initialCamera
-  const left = Math.min(...placed.map(n => positions[n.id].x))
-  const top = Math.min(...placed.map(n => positions[n.id].y))
-  const right = Math.max(...placed.map(n => positions[n.id].x + n.width))
-  const bottom = Math.max(...placed.map(n => positions[n.id].y + n.height))
+function fitCamera(cards: (CanvasNode & Point)[], container: HTMLDivElement, frameFocus = false): Camera {
+  if (!cards.length) return initialCamera
+  const left = Math.min(...cards.map(c => c.x))
+  const top = Math.min(...cards.map(c => c.y))
+  const right = Math.max(...cards.map(c => c.x + c.width))
+  const bottom = Math.max(...cards.map(c => c.y + c.height))
   const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 44) / (right - left),
     (container.clientHeight - 80) / (bottom - top)))
-  const focus = frameFocus && placed.find(n => n.isCenter)
-  const readableZoom = placed.length <= 8 ? 1 : 0.75
-  if (focus && placed.length > INITIAL_NODE_LIMIT && zoom < readableZoom) {
-    const p = positions[focus.id]
-    const cx = (right - left) * readableZoom > container.clientWidth ? p.x + focus.width / 2 : (left + right) / 2
-    const cy = (bottom - top) * readableZoom > container.clientHeight ? p.y + focus.height / 2 : (top + bottom) / 2
+  const focus = frameFocus && cards.find(c => c.isCenter)
+  const readableZoom = cards.length <= 8 ? 1 : 0.75
+  if (focus && cards.length > INITIAL_NODE_LIMIT && zoom < readableZoom) {
+    const cx = (right - left) * readableZoom > container.clientWidth ? focus.x + focus.width / 2 : (left + right) / 2
+    const cy = (bottom - top) * readableZoom > container.clientHeight ? focus.y + focus.height / 2 : (top + bottom) / 2
     return { zoom: readableZoom, x: container.clientWidth / 2 - cx * readableZoom,
       y: container.clientHeight / 2 - cy * readableZoom }
   }
@@ -63,38 +61,8 @@ function scaleAt(view: Camera, point: Point, factor: number): Camera {
   return { zoom, x: point.x - (point.x - view.x) * ratio, y: point.y - (point.y - view.y) * ratio }
 }
 
-// Preserve existing positions on expansion. Translate the proposed ELK layout
-// to the existing neighborhood, then move new cards clear of occupied space.
-function placeAdditions(nodes: CanvasNode[], planned: Positions, current: Positions, edges: CanvasEdge[]): Positions {
-  const result = { ...current }
-  const adjacent = new Map<string, string[]>()
-  for (const e of edges) {
-    for (const [a, b] of [[e.source, e.target], [e.target, e.source]]) {
-      const list = adjacent.get(a) ?? []
-      list.push(b)
-      adjacent.set(a, list)
-    }
-  }
-  const occupied = nodes.filter(n => current[n.id]).map(n => ({ ...n, ...current[n.id] }))
-  for (const node of nodes) {
-    if (result[node.id]) continue
-    const anchor = adjacent.get(node.id)?.find(id => current[id] && planned[id])
-    const offset = anchor ? { x: current[anchor].x - planned[anchor].x, y: current[anchor].y - planned[anchor].y } : { x: 0, y: 0 }
-    const p = { x: planned[node.id].x + offset.x, y: planned[node.id].y + offset.y }
-    for (;;) {
-      const clash = occupied.find(box => p.x < box.x + box.width + 30 && p.x + node.width + 30 > box.x
-        && p.y < box.y + box.height + 30 && p.y + node.height + 30 > box.y)
-      if (!clash) break
-      p.y = clash.y + clash.height + 30
-    }
-    result[node.id] = p
-    occupied.push({ ...node, ...p })
-  }
-  return result
-}
-
 export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function DiagramCanvas(
-  { nodes, edges, counts, preferences, saved, selected, onSelect, onFocus, onExpand, onFold, onMore, onHide }, ref
+  { nodes, edges, counts, options, preferences, saved, selected, onSelect, onFocus, onExpand, onFold, onMore, onHide }, ref
 ) {
   const revealType = React.useContext(RevealType)
   const surface = React.useRef<HTMLDivElement>(null)
@@ -104,7 +72,10 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
   const autoFit = React.useRef(!saved?.viewport)
   const [revision, rerun] = React.useReducer(n => n + 1, 0)
   const [error, setError] = React.useState(false)
-  const last = React.useRef<{ preferences: string; revision: number; sizes: Map<string, string> } | null>(null)
+  const [arranging, setArranging] = React.useState(false)
+  const last = React.useRef<{ nodes: CanvasNode[]; options: ViewOptions; preferences: string; revision: number } | null>(null)
+  // Whether cards have been placed by hand, now or before the diagram was saved.
+  const arranged = React.useRef(!!saved)
   const gesture = React.useRef<{ pointer: number; id?: string; start: Point; initial: Point; moved: boolean } | null>(null)
   const suppressClick = React.useRef(false)
   const marker = React.useId().replace(/:/g, "")
@@ -114,51 +85,43 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     let active = true
     const key = JSON.stringify(preferences)
     const previous = last.current
-    const sizes = new Map(nodes.map(n => [n.id, `${n.width}x${n.height}`]))
-    const full = previous
-      ? revision !== previous.revision || key !== previous.preferences || nodes.some(n =>
-        previous.sizes.has(n.id) && previous.sizes.get(n.id) !== sizes.get(n.id))
-      : false
-    const commit = () => {
-      last.current = { preferences: key, revision, sizes }
-      const container = surface.current
-      if (!previous || full || !container) return
-      const additions = nodes.filter(node => !previous.sizes.has(node.id))
-      if (!additions.length) return
-      // Checking a neighbor should bring it into view without
-      // moving existing cards or changing a viewport that already fits.
-      const placed = latest.current
-      setCamera(view => {
-        const outside = additions.some(node => {
-          const x = view.x + placed[node.id].x * view.zoom
-          const y = view.y + placed[node.id].y * view.zoom
-          return x < 0 || y < 0 || x + node.width * view.zoom > container.clientWidth ||
-            y + node.height * view.zoom > container.clientHeight
-        })
-        return outside ? fitCamera(nodes, placed, container) : view
-      })
-    }
+    const before = new Map(previous?.nodes.map(n => [n.id, n]))
+    const resized = nodes.some(n => {
+      const old = before.get(n.id)
+      return old && (old.width !== n.width || old.contentHeight !== n.contentHeight)
+    })
+    const first = !previous && !Object.keys(latest.current).length
+    // Start over only when asked to, or when a view option changes the cards of a diagram that nobody has arranged yet.
+    const full = first || (!!previous && (revision !== previous.revision || key !== previous.preferences ||
+      (resized && options !== previous.options && !arranged.current)))
     setError(false)
-    if (!full && nodes.every(n => latest.current[n.id])) {
-      if (!previous && !saved?.viewport && surface.current) setCamera(fitCamera(nodes, latest.current, surface.current, true))
-      commit()
-      return
-    }
-    layoutDiagram(nodes, edges, preferences, "graph").then(planned => {
-      if (!active || !surface.current) return
-      const first = !previous && !Object.keys(latest.current).length
-      const placed = full || first ? { ...latest.current, ...planned } : placeAdditions(nodes, planned, latest.current, edges)
-      moveNodes(placed)
-      if (first || full) {
+    setArranging(full)
+    const canvas = surface.current?.clientWidth ? { width: surface.current.clientWidth, height: surface.current.clientHeight } : undefined
+    const layout = full ? layoutDiagram(nodes, edges, preferences, canvas)
+      : extendLayout(nodes, edges, preferences, latest.current, previous?.nodes, canvas)
+    layout.then(changes => {
+      const container = surface.current
+      if (!active || !container) return
+      last.current = { nodes, options, preferences: key, revision }
+      if (Object.keys(changes).length) moveNodes({ ...latest.current, ...changes })
+      const cards = cardsAt(nodes, edges, latest.current)
+      if (full) {
+        arranged.current = false
         autoFit.current = true
-        setCamera(fitCamera(nodes, placed, surface.current, true))
+        setCamera(fitCamera(cards, container, true))
+      } else if (!previous) {
+        if (!saved?.viewport) setCamera(fitCamera(cards, container, true))
+      } else {
+        // Bring new cards into view. Keep a viewport that already shows them.
+        setCamera(view => cards.some(c => !before.has(c.id) && (view.x + c.x * view.zoom < 0 || view.y + c.y * view.zoom < 0 ||
+          view.x + (c.x + c.width) * view.zoom > container.clientWidth || view.y + (c.y + c.height) * view.zoom > container.clientHeight))
+          ? fitCamera(cards, container) : view)
       }
-      commit()
     }).catch(cause => {
       if (active) { console.error("Diagram layout failed", cause); setError(true) }
-    })
+    }).finally(() => { if (active) setArranging(false) })
     return () => { active = false }
-  }, [nodes, edges, preferences, revision, saved, moveNodes])
+  }, [nodes, edges, options, preferences, revision, saved, moveNodes])
 
   React.useImperativeHandle(ref, () => ({
     geometry: () => nodes.every(n => positions[n.id]) ? { positions, viewport: camera } : null,
@@ -173,11 +136,11 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       if (target.clientWidth === width && target.clientHeight === height) return
       width = target.clientWidth
       height = target.clientHeight
-      if (autoFit.current && width && height) setCamera(fitCamera(nodes, latest.current, target))
+      if (autoFit.current && width && height) setCamera(fitCamera(cardsAt(nodes, edges, latest.current), target))
     })
     observer.observe(target)
     return () => observer.disconnect()
-  }, [nodes])
+  }, [nodes, edges])
 
   React.useEffect(() => {
     const target = surface.current
@@ -193,9 +156,8 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     return () => target.removeEventListener("wheel", wheel)
   }, [])
 
-  const boxes = React.useMemo(() => nodes.filter(n => positions[n.id]).map(n => ({ ...n, ...positions[n.id] })), [nodes, positions])
-  const routes = React.useMemo(() => routeDiagramEdges(boxes, edges.filter(e => positions[e.source] && positions[e.target]),
-    preferences, "graph"), [boxes, edges, positions, preferences])
+  const boxes = React.useMemo(() => cardsAt(nodes, edges, positions), [nodes, edges, positions])
+  const routes = React.useMemo(() => routeDiagramEdges(boxes, edges, preferences), [boxes, edges, preferences])
   // Keep the tap targets usable when a small diagram is fitted to a narrow screen.
   const badgeScale = nodes.length <= INITIAL_NODE_LIMIT ? Math.min(1.5, Math.max(1, 1 / camera.zoom)) : 1
 
@@ -215,8 +177,10 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     if (!drag.moved && Math.hypot(dx, dy) < 4) return
     drag.moved = true
     autoFit.current = false
-    if (drag.id) moveNodes({ ...latest.current, [drag.id]: { x: drag.initial.x + dx / camera.zoom, y: drag.initial.y + dy / camera.zoom } })
-    else setCamera(view => ({ ...view, x: drag.initial.x + dx, y: drag.initial.y + dy }))
+    if (drag.id) {
+      arranged.current = true
+      moveNodes({ ...latest.current, [drag.id]: { x: drag.initial.x + dx / camera.zoom, y: drag.initial.y + dy / camera.zoom } })
+    } else setCamera(view => ({ ...view, x: drag.initial.x + dx, y: drag.initial.y + dy }))
   }
   function end() {
     suppressClick.current = gesture.current?.moved ?? false
@@ -257,12 +221,13 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
           const route = routes[edge.id]
           return route && <g key={edge.id} textAnchor="middle" dominantBaseline="central"
             className={cn("diagram-edge-label", edge.kind, edge.inheritedFrom && "italic", edge.tooltip && "pointer-events-auto")}>
-            <title>{edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.tooltip ?? edge.label}</title>
+            <title>{edge.tooltip ?? (edge.inheritedFrom ? `Inherited from ${edge.inheritedFrom}` : edge.label)}</title>
             <text x={route.label.x} y={route.label.y}>{edge.labelLines
               ? edge.labelLines.map((line, i, lines) => <tspan key={i} x={route.label.x}
                 y={route.label.y + (i - (lines.length - 1) / 2) * LABEL_LINE_HEIGHT}>{line}</tspan>)
-              : edge.label}</text>
+              : route.text}</text>
             {route.cardinality && <text x={route.cardinality.x} y={route.cardinality.y}>{edge.cardinalityLabel}</text>}
+            {route.sourceCardinality && <text x={route.sourceCardinality.x} y={route.sourceCardinality.y}>{edge.sourceCardinalityLabel}</text>}
           </g>
         })}
       </svg>
@@ -273,7 +238,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
         node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
         style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
         <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
-          style={{ height: node.titleHeight }} title={`${node.label}\n${node.iri}`} aria-label={`Select ${node.label}`}
+          style={{ height: node.titleHeight + node.height - node.contentHeight }} title={`${node.label}\n${node.iri}`} aria-label={`Select ${node.label}`}
           aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
           <span className="flex max-w-full items-center gap-1">
             {node.isCenter && <Crosshair aria-label="Focus" className="sr-only" />}
@@ -314,14 +279,16 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
         </ContextMenu> : card
       })}
     </div>
-    {nodes.length > 0 && !boxes.length && !error && <div role="status" className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Arranging diagram…</div>}
+    {nodes.length > 0 && arranging && <div role="status" className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground">
+      <span className="rounded-md border bg-background/95 px-3 py-1.5 shadow-sm animate-in fade-in delay-300 fill-mode-both">Arranging diagram…</span>
+    </div>}
     {!nodes.length && <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">No classes to display.</div>}
     {error && <div role="alert" className="absolute left-3 top-3 rounded border bg-background p-2 text-sm">Diagram layout failed. <button className="underline" onClick={rerun}>Retry</button></div>}
     <div className="absolute bottom-3 right-3 flex items-center rounded-md border bg-background/95 p-1 shadow-sm" onPointerDown={e => e.stopPropagation()}>
       <NodeAction label="Arrange diagram" onClick={rerun}><Workflow /></NodeAction>
       <NodeAction label="Fit diagram" onClick={() => {
         autoFit.current = true
-        if (surface.current) setCamera(fitCamera(nodes, positions, surface.current))
+        if (surface.current) setCamera(fitCamera(boxes, surface.current))
       }}><Maximize /></NodeAction>
       <NodeAction label="Zoom out" onClick={() => zoom(1 / 1.25)}><Minus /></NodeAction>
       <NodeAction label="Zoom in" onClick={() => zoom(1.25)}><Plus /></NodeAction>

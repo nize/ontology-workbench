@@ -39,6 +39,26 @@ describe('ontology overview', () => {
     }
   });
 
+  it('names the inverse of a property in overviews and neighborhoods, wherever it is declared', async () => {
+    const { overview, neighborhoods } = services(`
+      :Part a owl:Class . :Whole a owl:Class .
+      :has a owl:ObjectProperty ; rdfs:domain :Whole ; rdfs:range :Part ; owl:inverseOf :isPartOf .
+      :isPartOf a owl:ObjectProperty ; rdfs:label "is part of"@en, "är del av"@sv .
+      :usedBy a owl:ObjectProperty ; rdfs:domain :Part ; rdfs:range :Whole .
+      :uses a owl:ObjectProperty ; owl:inverseOf :usedBy .
+      :touches a owl:ObjectProperty, owl:SymmetricProperty ; rdfs:domain :Part ; rdfs:range :Whole .
+      :made a owl:ObjectProperty ; rdfs:domain :Part ; rdfs:range :Whole ; owl:inverseOf [ a owl:ObjectProperty ] .`);
+    const diagrams = [await overview.getOverview(workspace, 'sv', 'hubs'), await neighborhoods.getDiagram('urn:test:Part', 1, workspace, 'sv')];
+    for (const { edges } of diagrams) {
+      expect(Object.fromEntries(edges.map(e => [e.property, e.inverse]))).toEqual({
+        'urn:test:has': { property: 'urn:test:isPartOf', label: 'är del av' },
+        'urn:test:usedBy': { property: 'urn:test:uses', label: 'urn:test:uses' },
+        'urn:test:touches': { property: 'urn:test:touches', label: 'urn:test:touches' },
+        'urn:test:made': undefined
+      });
+    }
+  });
+
   it('uses degree and shortest distance from a root, with deterministic ties and rootless cycles', () => {
     const classes = ['z', 'a', 'leaf', 'middle', 'hub', 'root', 'cycleA', 'cycleB'];
     const sub = (source: string, target: string) => ({ source, target, kind: 'subClassOf' as const, property: 'subclass' });

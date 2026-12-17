@@ -94,9 +94,6 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
-      elkjs:
-        specifier: ^0.11.0
-        version: 0.11.0
       lucide-react:
         specifier: ^0.555.0
         version: 0.555.0(react@19.3.1)
@@ -1356,9 +1353,6 @@ packages:
 
   electron-to-chromium@1.5.262:
     resolution: {integrity: sha512-NlAsMteRHek05jRUxUR0a5jpjYq9ykk6+kO0yRaMi5moe7u0fVIOeQ3Y30A8dIiWFBNUoQGi1ljb1i5VtS9WQQ==}
-
-  elkjs@0.11.0:
-    resolution: {integrity: sha512-u4J8h9mwEDaYMqo0RYJpqNMFDoMK7f+pu4GjcV+N8jIC7TRdORgzkfSjTJemhqONFfH6fBI3wpysgWbhgVWIXw==}
 
   encodeurl@2.0.0:
     resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
@@ -3261,8 +3255,6 @@ snapshots:
   ee-first@1.1.1: {}
 
   electron-to-chromium@1.5.262: {}
-
-  elkjs@0.11.0: {}
 
   encodeurl@2.0.0: {}
 

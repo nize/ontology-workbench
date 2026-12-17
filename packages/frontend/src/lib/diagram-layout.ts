@@ -1,117 +1,85 @@
-import type { ELK, ElkNode } from 'elkjs/lib/elk-api'
+import { createArrangement, place, randomNumbers, refine, rework, separate, totalPrice, type Arrangement, type Stack } from './diagram-arrangement'
 import { relationshipDirection, type LayoutDirection, type LayoutPreferences } from './relationship-preferences'
 
 export type { LayoutPreferences } from './relationship-preferences'
 export { routeDiagramEdges } from './diagram-routing'
 
 export interface Point { x: number; y: number }
-export interface LayoutNode { id: string; isCenter?: boolean; width: number; height: number; shape?: 'rectangle' | 'ellipse' }
+export interface Size { width: number; height: number }
+export interface LayoutNode {
+  id: string
+  isCenter?: boolean
+  width: number
+  /** Enough for every connection to have its own place. */
+  height: number
+  /** Enough for the text. Positions refer to the text, so they don't depend on the number of connections. */
+  contentHeight?: number
+  shape?: 'rectangle' | 'ellipse'
+}
 export type LayoutBox = LayoutNode & Point
-export interface LayoutEdge { id: string; source: string; target: string; property?: string; kind?: string; label?: string; labelLines?: string[]; cardinalityLabel?: string }
-
-type Connection = Pick<LayoutEdge, 'source' | 'target' | 'label' | 'labelLines'>
-let engine: Promise<ELK> | undefined
-
-async function loadEngine(): Promise<ELK> {
-  if (typeof Worker !== 'undefined') {
-    // Webpack emits the worker alongside the application's versioned assets,
-    // including the configured base path when mounted under a URL prefix.
-    let worker: Worker | undefined
-    try {
-      const { default: Elk } = await import('elkjs/lib/elk-api.js')
-      worker = new Worker(new URL('elkjs/lib/elk-worker.min.js', import.meta.url).toString())
-      const client = new Elk({ workerFactory: () => worker! })
-      // elk-api doesn't reject pending requests when a worker fails to load.
-      await new Promise<void>((resolve, reject) => {
-        worker!.onerror = reject
-        client.knownLayoutAlgorithms().then(() => resolve(), reject)
-      })
-      worker.onerror = null
-      return client
-    } catch (error) {
-      worker?.terminate()
-      console.warn('Diagram layout worker unavailable, using the bundled engine.', error)
-    }
-  }
-  const { default: Elk } = await import('elkjs/lib/elk.bundled.js')
-  return new Elk()
+export type Positions = Record<string, Point>
+export interface LayoutEdge {
+  id: string
+  source: string
+  target: string
+  property?: string
+  kind?: string
+  label?: string
+  /** Names the link from its target to its source. */
+  inverse?: { property: string; label: string }
+  labelLines?: string[]
+  /** How many targets a source has, and the other way around. Shown at the end of the line that it counts. */
+  cardinalityLabel?: string
+  sourceCardinalityLabel?: string
 }
 
-async function layered<T extends LayoutNode>(nodes: readonly T[], edges: readonly Connection[], direction: 'DOWN' | 'RIGHT', compact: boolean) {
-  engine ??= loadEngine().catch(error => { engine = undefined; throw error })
-  // ELK uses one ID space for nodes and edges. Keep RDF identifiers outside it.
-  const ids = new Map(nodes.map((node, index) => [node.id, `n${index}`]))
-  // Leave room beside a multiline path for short labels on parallel links.
-  let labelWidth = 0, pathWidth = 0
-  const outgoing = new Map<string, number>()
-  for (const edge of edges) {
-    outgoing.set(edge.source, (outgoing.get(edge.source) ?? 0) + 1)
-    if (edge.labelLines) {
-      for (const line of edge.labelLines) pathWidth = Math.max(pathWidth, line.length * 6 + 32)
-    } else labelWidth = Math.max(labelWidth, (edge.label?.length ?? 0) * 6)
-  }
-  const crowded = [...outgoing.values()].some(count => count >= 4)
-  const normalGap = compact && !crowded ? Math.min(110, Math.max(50, labelWidth)) : Math.min(200, Math.max(100, labelWidth + (crowded ? 48 : 32)))
-  const horizontalGap = pathWidth && labelWidth ? pathWidth + normalGap + 16 : Math.max(pathWidth, normalGap)
-  const graph: ElkNode = {
-    id: 'root',
-    layoutOptions: {
-      'elk.algorithm': 'layered', 'elk.direction': direction, 'elk.edgeRouting': 'POLYLINE',
-      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX', 'elk.randomSeed': '1',
-      'elk.padding': '[top=0,left=0,bottom=0,right=0]',
-      'elk.spacing.nodeNode': compact ? '24' : '48', 'elk.spacing.componentComponent': compact ? '40' : '70',
-      'elk.layered.spacing.nodeNodeBetweenLayers': direction === 'RIGHT' ? String(horizontalGap) : compact ? '58' : '74',
-    },
-    children: nodes.map((node) => ({ id: ids.get(node.id)!, width: node.width, height: node.height })),
-    edges: edges.map((edge, index) => ({
-      id: `e${index}`, sources: [ids.get(edge.source)!], targets: [ids.get(edge.target)!]
-    })),
-  }
-  const result = await (await engine).layout(graph)
-  const positioned = new Map(result.children?.map((node) => [node.id, node]))
-  return nodes.map((node) => {
-    const point = positioned.get(ids.get(node.id)!)!
-    return { ...node, x: point.x!, y: point.y! }
+/** The least space between two cards: for a line to pass through, or for a connection with its label. */
+const passage = 26, labelled = 50
+const textHeight = (n: LayoutNode) => n.contentHeight ?? n.height
+/** Space for connections above and below the text of a card. */
+const margin = (n: LayoutNode) => (n.height - textHeight(n)) / 2
+type Area = Point & Size
+const areClose = (a: Area, b: Area, space: number) =>
+  a.x < b.x + b.width + space && b.x < a.x + a.width + space && a.y < b.y + b.height + space && b.y < a.y + a.height + space
+
+/** The outline of every card with a position. Cards extend evenly around their text, as far as others leave space. */
+export function cardsAt<T extends LayoutNode>(nodes: readonly T[], edges: readonly LayoutEdge[], positions: Readonly<Positions>): (T & Point)[] {
+  const placed = nodes.filter(n => positions[n.id])
+  const linked = new Set(edges.flatMap(e => [`${e.source} ${e.target}`, `${e.target} ${e.source}`]))
+  return placed.map(n => {
+    const p = positions[n.id], wanted = margin(n), height = textHeight(n)
+    let share = 1
+    if (wanted) for (const o of placed) {
+      const q = positions[o.id]
+      if (o === n || p.x >= q.x + o.width || q.x >= p.x + n.width) continue
+      const space = p.y < q.y ? q.y - p.y - height : p.y - q.y - textHeight(o)
+      share = Math.min(share, Math.max(0, (space - (linked.has(`${n.id} ${o.id}`) ? labelled : passage)) / (wanted + margin(o))))
+    }
+    return { ...n, x: p.x, y: p.y - wanted * share, height: height + 2 * wanted * share }
   })
 }
 
-// A horizontal relation between two members of a hierarchy can order siblings
-// without changing either one's level or enlarging the hierarchy's footprint.
-function orderPeers(boxes: LayoutBox[], links: readonly Connection[]) {
-  if (!links.length) return
-  const rows: LayoutBox[][] = []
-  let bottom = -Infinity
-  for (const box of [...boxes].sort((a, b) => a.y - b.y)) {
-    if (box.y >= bottom) { rows.push([]); bottom = -Infinity }
-    rows[rows.length - 1].push(box)
-    bottom = Math.max(bottom, box.y + box.height)
+const opposite = { up: 'down', down: 'up', left: 'right', right: 'left' } as const
+
+/** Two columns beside an open corridor for a shared line, starting at a distance above or below the middle of a card. */
+function columns(row: readonly LayoutNode[], side: 'up' | 'down', offset: number) {
+  const result: Positions = {}
+  let y = offset
+  for (let i = 0; i < row.length; i += 2) {
+    const pair = row.slice(i, i + 2)
+    const height = Math.max(...pair.map(n => n.height))
+    pair.forEach((n, index) => {
+      result[n.id] = { x: index ? 100 : -100 - n.width, y: (side === 'up' ? -1 : 1) * (y + height / 2) - n.height / 2 }
+    })
+    y += height + 30
   }
-  for (const row of rows) {
-    const members = new Set(row.map((node) => node.id))
-    const withinRow = links.filter((link) => members.has(link.source) && members.has(link.target))
-    if (!withinRow.length) continue
-    row.sort((a, b) => a.x - b.x)
-    let x = row[0].x
-    const gaps = row.slice(1).map((node, index) => node.x - row[index].x - row[index].width)
-    const pending = new Set(row)
-    let index = 0
-    while (pending.size) {
-      const available = [...pending].find((item) => !withinRow.some((link) => members.has(link.source) && link.target === item.id))
-      // Conflicting preferences form a cycle. Keep ELK's order as a tie breaker.
-      const item = available ?? pending.values().next().value!
-      item.x = x
-      x += item.width + (gaps[index++] ?? 0)
-      pending.delete(item)
-      members.delete(item.id)
-    }
-  }
+  return result
 }
 
 // One-step views have a central class, its vertical hierarchy, and incoming
 // and outgoing relations beside it. Placing the hierarchy as a single wide
 // box pushes the side columns off-screen even when the corners are empty.
 function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences) {
-  const opposite = { up: 'down', down: 'up', left: 'right', right: 'left' } as const
   const sideOf = new Map<string, LayoutDirection>()
   const levels = new Map([[focus.id, 0]])
   const vertical = (side: LayoutDirection) => side === 'up' || side === 'down'
@@ -145,19 +113,21 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
     if (side !== 'left' && side !== 'right') return
     sideOf.set(id, side)
     order.set(id, level)
-    gap[side] = Math.max(gap[side], (edge.label?.length ?? 0) * 5.3 + (edge.cardinalityLabel ? 70 : 46))
+    gap[side] = Math.max(gap[side], (edge.label?.length ?? 0) * 5.3 + (edge.cardinalityLabel || edge.sourceCardinalityLabel ? 70 : 46))
   }
   if (nodes.some(n => n !== focus && !sideOf.has(n.id))) return
 
-  const result: Record<string, Point> = { [focus.id]: { x: -focus.width / 2, y: -focus.height / 2 } }
+  const result: Positions = { [focus.id]: { x: -focus.width / 2, y: -focus.height / 2 } }
   const members = (side: LayoutDirection) => nodes.filter(n => sideOf.get(n.id) === side)
   let extent = focus.height / 2
   for (const side of ['left', 'right'] as const) {
     const column = members(side).sort((a, b) => order.get(a.id)! - order.get(b.id)!)
     if (!column.length) continue
     const cardsHeight = column.reduce((sum, n) => sum + n.height, 0)
-    const spacing = Math.max(24, Math.min(64, (520 - cardsHeight) / Math.max(1, column.length - 1)))
+    const spacing = Math.max(passage, Math.min(64, (520 - cardsHeight) / Math.max(1, column.length - 1)))
     const height = cardsHeight + (column.length - 1) * spacing
+    // A long column leaves the rest of the screen empty. Arrange many relations all around instead.
+    if (height > 1000) return
     extent = Math.max(extent, height / 2)
     const offset = focus.width / 2 + gap[side] + (members(opposite[side]).length ? 0 : 50)
     let y = -height / 2
@@ -171,18 +141,9 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
     if (!row.length) continue
     const width = row.reduce((sum, n) => sum + n.width, 0) + (row.length - 1) * 28
     const offset = row.length === 1 ? focus.height / 2 + 72 : Math.max(focus.height / 2 + 82, extent + 32)
-    // Wide sibling rows form two columns beside an open vertical corridor.
-    // All siblings remain on the same side of the focus.
+    // Wide sibling rows form two columns on the same side of the focus.
     if (width > 550 && row.length >= 4) {
-      let y = offset
-      for (let i = 0; i < row.length; i += 2) {
-        const pair = row.slice(i, i + 2)
-        const height = Math.max(...pair.map(n => n.height))
-        pair.forEach((n, index) => {
-          result[n.id] = { x: index ? 100 : -100 - n.width, y: (side === 'up' ? -1 : 1) * (y + height / 2) - n.height / 2 }
-        })
-        y += height + 30
-      }
+      Object.assign(result, columns(row, side, offset))
       continue
     }
     let x = -width / 2
@@ -194,60 +155,218 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
   return result
 }
 
-/** Lay out vertical hierarchies first, then connect their bounding boxes horizontally. */
-export async function layoutDiagram(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {},
-  style: 'graph' | 'uml' = 'uml'): Promise<Record<string, Point>> {
-  const focus = style === 'graph' && nodes.find(node => node.isCenter)
-  if (focus) {
-    const positions = focusLayout(focus, nodes, edges, preferences)
-    if (positions) return positions
+/** Many subclasses without other relationships hang below their superclass on a shared line, and move along with it. */
+function findStacks(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences) {
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const touching = new Map<string, LayoutEdge[]>()
+  for (const e of edges) for (const id of new Set([e.source, e.target])) touching.set(id, [...touching.get(id) ?? [], e])
+  const rows = new Map<string, LayoutNode[]>()
+  for (const [id, own] of touching) {
+    const [edge] = own
+    if (own.length > 1 || edge.source === edge.target || (edge.kind !== 'subClassOf' && edge.kind !== 'instanceOf')) continue
+    const direction = relationshipDirection(edge, preferences), side = edge.source === id ? opposite[direction] : direction
+    const key = `${side} ${edge.source === id ? edge.target : edge.source}`
+    if (side === 'up' || side === 'down') rows.set(key, [...rows.get(key) ?? [], byId.get(id)!])
   }
-  const byId = new Map(nodes.map((node) => [node.id, node]))
-  const adjacency = new Map(nodes.map((node) => [node.id, [] as string[]]))
-  const vertical: Connection[] = [], horizontal: Connection[] = []
-  for (const edge of edges) {
-    if (edge.source === edge.target || !byId.has(edge.source) || !byId.has(edge.target)) continue
-    const direction = relationshipDirection(edge, preferences)
-    const reverse = direction === 'up' || direction === 'left'
-    const connection = { source: reverse ? edge.target : edge.source, target: reverse ? edge.source : edge.target, label: edge.label, labelLines: edge.labelLines }
-    if (direction === 'right' || direction === 'left') { horizontal.push(connection); continue }
-    vertical.push(connection)
-    adjacency.get(edge.source)!.push(edge.target)
-    adjacency.get(edge.target)!.push(edge.source)
+  const members = new Map<string, Positions>(), stacks = new Map<string, Stack>()
+  for (const [key, row] of rows) {
+    const side = key.startsWith('up ') ? 'up' : 'down', id = key.slice(side.length + 1), host = byId.get(id)!
+    if (row.length < 4 || stacks.has(id)) continue
+    // Relative to the top left corner of the superclass.
+    const positions = Object.fromEntries(Object.entries(columns(row, side, host.height / 2 + 40))
+      .map(([member, p]) => [member, { x: p.x + host.width / 2, y: p.y + host.height / 2 }]))
+    const boxes = row.map(n => ({ ...n, ...positions[n.id] }))
+    const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y))
+    members.set(id, positions)
+    stacks.set(id, { x, y, width: Math.max(...boxes.map(b => b.x + b.width)) - x, height: Math.max(...boxes.map(b => b.y + b.height)) - y })
+  }
+  return { members, stacks }
+}
+
+/**
+ * A first arrangement: connected cards close to each other, others in proportion to their distance in the
+ * diagram (stress minimization by gradient descent), with links pulled towards their preferred directions.
+ * Every start leads to another one, always the same for the same diagram.
+ */
+function spread({ boxes, links, parts, placed }: Arrangement, start: number) {
+  const count = parts.length, rounds = 60
+  const random = randomNumbers(7 + start)
+  // Begin with the cards on a spiral.
+  const x: number[] = [], y: number[] = []
+  parts.map((_, i) => ({ i, rank: start ? random() : i })).sort((a, b) => a.rank - b.rank).forEach(({ i }, at) => {
+    x[i] = Math.cos(at * 2.4) * 70 * Math.sqrt(at + 1)
+    y[i] = Math.sin(at * 2.4) * 50 * Math.sqrt(at + 1)
+  })
+  const reach = links.map(l => ({ x: (boxes[l.a].width + boxes[l.b].width) / 2 + l.room, y: (boxes[l.a].height + boxes[l.b].height) / 2 + l.rise + 12 }))
+  const far = parts.map((_, i) => parts.map((_, k) => i === k ? 0 : Infinity))
+  links.forEach((l, i) => {
+    far[l.a][l.b] = far[l.b][l.a] = Math.min(l.up, l.down) < Math.min(l.left, l.right) ? reach[i].y * 1.1 : (reach[i].x + reach[i].y) / 2
+  })
+  for (let k = 0; k < count; k++) for (let i = 0; i < count; i++) for (let j = 0; j < count; j++) far[i][j] = Math.min(far[i][j], far[i][k] + far[k][j])
+  const choice = links.map(random)
+  const pairs = parts.flatMap((_, i) => parts.slice(0, i).map((_, k) => [i, k]))
+  const distances = pairs.map(([i, k]) => far[i][k])
+  const longest = Math.max(1, ...distances), shortest = Math.min(longest, ...distances)
+  const decay = Math.log(longest ** 2 / (0.1 * shortest ** 2)) / (rounds - 1)
+  for (let round = 0; round < rounds; round++) {
+    const rate = longest ** 2 * Math.exp(-decay * round)
+    for (let i = pairs.length - 1; i > 0; i--) {
+      const k = Math.floor(random() * (i + 1));
+      [pairs[i], pairs[k]] = [pairs[k], pairs[i]]
+    }
+    for (const [i, k] of pairs) {
+      const dx = x[i] - x[k], dy = y[i] - y[k], length = Math.hypot(dx, dy) || 1
+      const move = Math.min(1, rate / far[i][k] ** 2) * (length - far[i][k]) / 2 / length
+      x[i] -= dx * move; y[i] -= dy * move; x[k] += dx * move; y[k] += dy * move
+    }
+    links.forEach((l, i) => {
+      const dx = x[l.b] - x[l.a], dy = y[l.b] - y[l.a], worst = Math.max(l.up, l.down, l.left, l.right)
+      const aside = (v: number) => Math.max(-40, Math.min(40, v * 0.6))
+      const goals = [{ cost: l.up, x: aside(dx), y: -reach[i].y }, { cost: l.down, x: aside(dx), y: reach[i].y },
+        { cost: l.left, x: -reach[i].x, y: aside(dy) }, { cost: l.right, x: reach[i].x, y: aside(dy) }].filter(g => g.cost < worst)
+      if (!goals.length) return
+      // The nearest of the preferred directions, or in every other start any of the best.
+      const least = Math.min(...goals.map(g => g.cost)), equal = goals.filter(g => g.cost === least)
+      const distance = (g: Point) => Math.hypot(g.x - dx, g.y - dy)
+      const goal = start % 2 ? equal[Math.floor(choice[i] * equal.length)] : goals.reduce((p, q) => distance(q) < distance(p) ? q : p)
+      const move = 0.35 * Math.min(1.4, worst)
+      x[l.a] -= (goal.x - dx) * move; y[l.a] -= (goal.y - dy) * move; x[l.b] += (goal.x - dx) * move; y[l.b] += (goal.y - dy) * move
+    })
+  }
+  parts.forEach((own, i) => {
+    const move = { x: x[i] - boxes[i].width / 2 - boxes[i].x, y: y[i] - boxes[i].height / 2 - boxes[i].y }
+    for (const k of own) { boxes[k].x += move.x; boxes[k].y += move.y; placed[k] = true }
+  })
+}
+
+/** Cards that are connected to each other, directly or through others. */
+function connectedGroups(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]) {
+  const group = new Map(nodes.map(n => [n.id, [n]]))
+  for (const e of edges) {
+    const a = group.get(e.source), b = group.get(e.target)
+    if (!a || !b || a === b) continue
+    for (const n of b) { a.push(n); group.set(n.id, a) }
+  }
+  return [...new Set(group.values())]
+}
+
+/** Arrange connected cards, starting in several ways. Large diagrams take longer, so they get fewer attempts. */
+async function arrangeGroup(group: readonly LayoutNode[], links: readonly LayoutEdge[], preferences: LayoutPreferences, canvas: Size,
+  stacks: ReadonlyMap<string, Stack>) {
+  const all = group.map((_, i) => i), rounds = Math.max(2, Math.min(5, Math.round(400 / group.length)))
+  const starts = Math.max(1, Math.min(12, Math.floor(144 / group.length)))
+  let best: Arrangement | undefined, lowest = Infinity
+  for (let start = 0; start < starts; start++) {
+    const arrangement = createArrangement(group, links, preferences, canvas, {}, stacks)
+    if (group.length === 1) return arrangement
+    spread(arrangement, start)
+    separate(arrangement, 15)
+    await refine(arrangement, all, 2)
+    const total = totalPrice(arrangement)
+    if (total < lowest) { lowest = total; best = arrangement }
+  }
+  await refine(best!, all, rounds - 2)
+  await rework(best!, Math.min(80, Math.round(2400 / group.length)))
+  await refine(best!, all, 1)
+  return best!
+}
+
+const defaultCanvas = { width: 1150, height: 800 }
+/** A narrow canvas should not squeeze a diagram at the cost of everything else. */
+const usable = ({ width, height }: Size) => ({ width: Math.max(700, width), height: Math.max(500, height) })
+
+/** Arrange a diagram from scratch, in the shape of the canvas. */
+export async function layoutDiagram(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences = {},
+  canvas: Size = defaultCanvas): Promise<Positions> {
+  const corners = await arrange(nodes, edges, preferences, usable(canvas))
+  return Object.fromEntries(nodes.map(n => [n.id, { x: corners[n.id].x, y: corners[n.id].y + margin(n) }]))
+}
+
+async function arrange(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences, canvas: Size): Promise<Positions> {
+  const focus = nodes.find(node => node.isCenter)
+  const positions = focus && focusLayout(focus, nodes, edges, preferences)
+  if (positions) return positions
+  const known = new Set(nodes.map(n => n.id))
+  const links = edges.filter(e => known.has(e.source) && known.has(e.target))
+  const { members, stacks } = findStacks(nodes, links, preferences)
+  const stacked = new Set([...members.values()].flatMap(m => Object.keys(m)))
+  const hosts = nodes.filter(n => !stacked.has(n.id))
+  const linked = new Set(links.flatMap(e => [e.source, e.target]))
+  const groups: (Area & { boxes: LayoutBox[]; gap: number })[] = []
+  for (const group of connectedGroups(hosts, links)) {
+    const { boxes } = await arrangeGroup(group, links, preferences, canvas, stacks)
+    const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y))
+    groups.push({ boxes, x, y, width: Math.max(...boxes.map(b => b.x + b.width)) - x, height: Math.max(...boxes.map(b => b.y + b.height)) - y,
+      gap: linked.has(group[0].id) ? 60 : 28 })
+  }
+  // Fill rows with the separate groups, and then with cards without any links.
+  groups.sort((a, b) => b.gap - a.gap || b.height - a.height)
+  const area = groups.reduce((sum, g) => sum + (g.width + g.gap) * (g.height + g.gap), 0)
+  const limit = Math.max(...groups.map(g => g.width), Math.sqrt(area * canvas.width / canvas.height))
+  const result: Positions = {}
+  let x = 0, y = 0, next = 0
+  for (const g of groups) {
+    if (x && x + g.width > limit) { x = 0; y = next }
+    for (const b of g.boxes) if (known.has(b.id)) {
+      result[b.id] = { x: Math.round(b.x - g.x + x), y: Math.round(b.y - g.y + y) }
+      for (const [id, p] of Object.entries(members.get(b.id) ?? {})) result[id] = { x: result[b.id].x + p.x, y: result[b.id].y + p.y }
+    }
+    x += g.width + g.gap
+    next = Math.max(next, y + g.height + g.gap)
+  }
+  return result
+}
+
+/**
+ * Fit new and changed cards into an arrangement that may have been made by hand. All others stay where they are,
+ * unless a card that has grown would cover them. Returns the positions to add or change.
+ */
+export async function extendLayout(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences,
+  positions: Readonly<Positions>, previous: readonly LayoutNode[] = [], canvas: Size = defaultCanvas): Promise<Positions> {
+  const before = new Map(previous.map(n => [n.id, n]))
+  const kept: Positions = {}, grown = new Set<string>()
+  for (const n of nodes) {
+    const p = positions[n.id], old = before.get(n.id)
+    if (!p) continue
+    const changed = old && (old.width !== n.width || textHeight(old) !== textHeight(n))
+    // The title stays in place.
+    kept[n.id] = changed ? { x: p.x + (old.width - n.width) / 2, y: p.y } : p
+    if (changed) grown.add(n.id)
+  }
+  // A card that is shown again returns to its old place, unless that has been taken.
+  const area = (n: LayoutNode) => ({ ...kept[n.id], width: n.width, height: textHeight(n) })
+  for (const n of nodes) {
+    if (!previous.length || before.has(n.id) || !kept[n.id]) continue
+    if (nodes.some(o => o !== n && kept[o.id] && areClose(area(n), area(o), 0))) delete kept[n.id]
   }
 
-  type Group = { id: string; nodes: LayoutNode[]; vertical: Connection[]; peers: Connection[] }
-  const groupOf = new Map<string, Group>()
-  const groups: Group[] = []
-  for (const node of nodes) {
-    if (groupOf.has(node.id)) continue
-    const group: Group = { id: String(groups.length), nodes: [], vertical: [], peers: [] }
-    const pending = [node.id]
-    groupOf.set(node.id, group)
-    while (pending.length) {
-      const id = pending.pop()!
-      group.nodes.push(byId.get(id)!)
-      for (const neighbor of adjacency.get(id)!) if (!groupOf.has(neighbor)) {
-        groupOf.set(neighbor, group)
-        pending.push(neighbor)
-      }
+  const present = new Map(cardsAt(nodes, edges, kept).map(b => [b.id, b]))
+  const cards = nodes.map(n => present.get(n.id) ?? n), byId = new Map(nodes.map(n => [n.id, n]))
+  const links = edges.filter(e => byId.has(e.source) && byId.has(e.target))
+  const { members, stacks } = findStacks(cards, links, preferences)
+  for (const [id, stack] of stacks) {
+    // Only new subclasses form a stack, and below an existing superclass only if there is space.
+    const host = present.get(id), space = host && { ...stack, x: host.x + stack.x, y: host.y + stack.y }
+    if (Object.keys(members.get(id)!).some(m => present.has(m)) || (space && [...present.values()].some(b => b !== host && areClose(space, b, 24)))) {
+      stacks.delete(id)
+      members.delete(id)
     }
-    groups.push(group)
   }
-  for (const edge of vertical) groupOf.get(edge.source)!.vertical.push(edge)
-  const between: Connection[] = []
-  for (const edge of horizontal) {
-    const source = groupOf.get(edge.source)!, target = groupOf.get(edge.target)!
-    if (source === target) source.peers.push(edge)
-    else between.push({ ...edge, source: source.id, target: target.id })
-  }
-  const components = await Promise.all(groups.map(async (group) => {
-    const boxes = group.nodes.length === 1 ? [{ ...group.nodes[0], x: 0, y: 0 }] : await layered(group.nodes, group.vertical, 'DOWN', style === 'graph')
-    orderPeers(boxes, group.peers)
-    return { id: group.id, width: Math.max(...boxes.map((b) => b.x + b.width)), height: Math.max(...boxes.map((b) => b.y + b.height)), boxes }
-  }))
-  const origins = components.length > 1 ? await layered(components, between, 'RIGHT', style === 'graph') : components.map((c) => ({ ...c, x: 0, y: 0 }))
-  return Object.fromEntries(origins.flatMap((origin) => origin.boxes.map((box) =>
-    [box.id, { x: origin.x + box.x, y: origin.y + box.y }]
-  )))
+  const stacked = new Set([...members.values()].flatMap(m => Object.keys(m)))
+  const group = cards.filter(n => !stacked.has(n.id))
+  const arrangement = createArrangement(group, links, preferences, usable(canvas), Object.fromEntries(present), stacks)
+  const indexes = (accept: (id: string) => boolean) => group.flatMap((n, i) => accept(n.id) ? [i] : [])
+  if (grown.size) separate(arrangement, 12, new Set(indexes(id => grown.has(id))))
+  const waiting = indexes(id => !present.has(id))
+  place(arrangement, waiting)
+  await refine(arrangement, waiting, 2)
+
+  const result: Positions = {}
+  group.forEach((n, i) => {
+    const box = arrangement.boxes[i], old = present.get(n.id), p = kept[n.id]
+    if (!old) result[n.id] = { x: box.x, y: box.y + margin(n) }
+    else if (p !== positions[n.id] || box.x !== old.x || box.y !== old.y) result[n.id] = { x: p.x + box.x - old.x, y: p.y + box.y - old.y }
+    for (const [id, offset] of Object.entries(members.get(n.id) ?? {})) result[id] = { x: box.x + offset.x, y: box.y + offset.y + margin(byId.get(id)!) }
+  })
+  return result
 }

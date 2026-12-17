@@ -116,6 +116,22 @@ const LABEL_QUERY = `
   }
 `;
 
+const INVERSE_PROPERTIES_QUERY = `
+  SELECT DISTINCT ?entity ?inverse WHERE {
+    {{graphStart}}
+      VALUES ?entity { {{iris}} }
+      { ?entity <http://www.w3.org/2002/07/owl#inverseOf> ?inverse }
+      UNION { ?inverse <http://www.w3.org/2002/07/owl#inverseOf> ?entity }
+      UNION {
+        ?entity a <http://www.w3.org/2002/07/owl#SymmetricProperty> .
+        BIND(?entity AS ?inverse)
+      }
+      FILTER(isIRI(?inverse))
+    {{graphEnd}}
+  }
+  ORDER BY ?entity ?inverse
+`;
+
 const INCOMING_RESTRICTIONS_QUERY = `
   SELECT DISTINCT ?entity ?source ?property ?kind ?cardinality
   WHERE {
@@ -269,9 +285,10 @@ export class DiagramService {
       }
     }
 
-    const [labels, transitive] = await Promise.all([
+    const [labels, transitive, inverses] = await Promise.all([
       this.fetchLabels([...finalNodeIris, ...propertyIris], workspace, lang),
-      this.transitiveProperties(workspace)
+      this.transitiveProperties(workspace),
+      this.inverseProperties([...propertyIris], workspace, lang)
     ]);
 
     const baseNodes: DiagramNode[] = Array.from(finalNodeIris).map((iri) => ({
@@ -292,6 +309,7 @@ export class DiagramService {
       property: edge.property,
       ...(transitive.has(edge.property) ? { transitive: true } : {}),
       label: FIXED_LABELS.get(edge.property) ?? labels.get(edge.property) ?? this.iriFragment(edge.property),
+      ...(inverses.has(edge.property) ? { inverse: inverses.get(edge.property) } : {}),
       inheritedFrom: edge.inheritedFrom,
       kind: edge.kind,
       cardinality: edge.cardinality
@@ -316,6 +334,17 @@ export class DiagramService {
       }`;
     const rows = await this.graphStore.select(this.prepareQuery(query, workspace), {}, workspace, EXPLICIT_STATEMENTS);
     return new Set(rows.map(row => row.property.value));
+  }
+
+  /** The declared opposite of every property that has one. A symmetric property is its own opposite. */
+  async inverseProperties(properties: string[], workspace?: string, lang = DEFAULT_LANGUAGE) {
+    const inverses = new Map<string, string>();
+    for (const { entity, inverse } of await this.selectFor(INVERSE_PROPERTIES_QUERY, properties, workspace)) {
+      if (!inverses.has(entity.value)) inverses.set(entity.value, inverse.value);
+    }
+    const labels = await this.fetchLabels([...inverses.values()], workspace, lang);
+    return new Map([...inverses].map(([property, inverse]) =>
+      [property, { property: inverse, label: labels.get(inverse) ?? this.iriFragment(inverse) }]));
   }
 
   async enrichNodes(

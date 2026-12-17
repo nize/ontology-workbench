@@ -264,6 +264,39 @@ describe("diagram editing", () => {
     expect(present(data, ["whole"]).nodes).toHaveLength(7)
   })
 
+  it("draws a relationship stated from both sides as one line, preferring the direct statement", () => {
+    const has = { property: "urn:has", label: "has" }, isOf = { property: "urn:of", label: "is of" }
+    const inherited = { ...edge("whole", "part", "has", "some"), inverse: isOf, inheritedFrom: "urn:enum" }
+    const direct = { ...edge("part", "whole", "of", "exact"), label: "is of", cardinality: 1, inverse: has }
+    const lines = (edges: DiagramEdge[], cardinalities = true) => presentDiagram({ ...graph, edges },
+      new Set(), new Set(), { cardinalities, compact: false }, new Set()).edges
+    for (const edges of [[inherited, direct], [direct, inherited]]) {
+      expect(lines(edges)).toHaveLength(1)
+      expect(lines(edges)[0]).toMatchObject({
+        id: direct.id, source: "part", target: "whole", label: "is of", inverse: has,
+        cardinalityLabel: "[1]", sourceCardinalityLabel: "[1..*]",
+        tooltip: "Declared in the ontology:\npart → is of → whole\nwhole → has → part (inherited from enum)",
+      })
+      expect(lines(edges, false)[0].sourceCardinalityLabel).toBeUndefined()
+    }
+    expect(lines([direct])[0]).toMatchObject({ inverse: has, tooltip: "Declared in the ontology:\npart → is of → whole" })
+    expect(lines([inherited, edge("part", "whole", "uses", "some")]).map(e => e.label)).toEqual(["has", "uses"])
+    expect(lines([inherited, { ...edge("part", "enum", "of", "some"), inverse: has }])).toHaveLength(2)
+  })
+
+  it("makes a card taller for many relationships on one side, but not for its hierarchy", () => {
+    const others = Array.from({ length: 6 }, (_, i) => node(String(i)))
+    const growth = (edges: DiagramEdge[]) => {
+      const [hub] = presentDiagram({ ...graph, nodes: [node("hub"), ...others], edges }, new Set(), new Set(),
+        { cardinalities: false, compact: false }, new Set()).nodes
+      return hub.height - hub.contentHeight
+    }
+    const uses = others.map(n => edge("hub", n.id, "uses", "some"))
+    expect(growth(uses)).toBeGreaterThan(40)
+    expect(growth(uses.slice(0, 1))).toBe(0)
+    expect(growth(others.map(n => edge(n.id, "hub", "subclass of", "subClassOf")))).toBe(0)
+  })
+
   it("reads key relationships in their declared direction and uses only visible declarations", () => {
     const data: DiagramResponse = { ...graph, nodes: ["loan", "amount", "bond", "issuer", "unit"].map(id => node(id)), edges: [
       edge("loan", "amount", "principal", "some"), edge("amount", "unit", "currency", "some"),

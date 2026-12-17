@@ -118,6 +118,7 @@ interface Member {
 
 export interface CanvasNode extends DiagramNode, LayoutNode {
   isCenter: boolean
+  contentHeight: number
   titleHeight: number
   rows: Member[]
   foldLabel?: string
@@ -133,7 +134,9 @@ export interface CanvasEdge {
   label: string
   labelLines?: string[]
   tooltip?: string
+  inverse?: { property: string; label: string }
   cardinalityLabel?: string
+  sourceCardinalityLabel?: string
   inheritedFrom?: string
 }
 
@@ -218,8 +221,45 @@ function graphNode(node: DiagramNode, items: Member[], foldLabel: string | undef
   const width = Math.ceil(Math.max(titleWidth, rowWidth, foldLabel || moreLabel ? 90 : 0) + padding + 6)
   const lines = Math.min(5, Math.max(1, Math.ceil(textWidth / (width - padding - 4))))
   const titleHeight = lines * 15 + (individual ? 28 : 20)
-  return { ...node, rows, foldLabel, moreLabel, width, titleHeight, shape: individual ? "ellipse" : "rectangle",
-    height: titleHeight + rows.length * 16 + (Number(!!foldLabel) + Number(!!moreLabel)) * 17 + 2 }
+  const height = titleHeight + rows.length * 16 + (Number(!!foldLabel) + Number(!!moreLabel)) * 17 + 2
+  return { ...node, rows, foldLabel, moreLabel, width, titleHeight, shape: individual ? "ellipse" : "rectangle", height, contentHeight: height }
+}
+
+/** Connections that dock on the same side of a card need some distance to tell them and their labels apart. */
+function withSpaceForLinks(nodes: CanvasNode[], edges: CanvasEdge[]) {
+  const incoming = new Map<string, number>(), outgoing = new Map<string, number>()
+  for (const { kind, source, target } of edges) {
+    // The hierarchy docks above and below.
+    if (kind === "subClassOf" || kind === "instanceOf" || source === target) continue
+    outgoing.set(source, (outgoing.get(source) ?? 0) + 1)
+    incoming.set(target, (incoming.get(target) ?? 0) + 1)
+  }
+  return nodes.map(node => {
+    const links = Math.min(12, Math.max(incoming.get(node.id) ?? 0, outgoing.get(node.id) ?? 0))
+    return { ...node, height: Math.max(node.contentHeight, 12 + links * 14) }
+  })
+}
+
+/**
+ * An ontology can state a relationship from both sides, with a property and its inverse. Pair such links, as they
+ * are one line in the diagram. A direct statement represents the pair rather than an inherited one.
+ */
+function pairInverses(edges: DiagramEdge[]) {
+  const between = new Map<string, DiagramEdge[]>()
+  const key = (source: string, target: string) => JSON.stringify([source, target])
+  for (const e of edges) between.set(key(e.source, e.target), [...between.get(key(e.source, e.target)) ?? [], e])
+  const done = new Set<DiagramEdge>()
+  return edges.flatMap((edge): { edge: DiagramEdge; opposite?: DiagramEdge }[] => {
+    if (done.has(edge)) return []
+    done.add(edge)
+    const matches = (between.get(key(edge.target, edge.source)) ?? []).filter(e => !done.has(e) &&
+      (edge.inverse?.property === e.property || e.inverse?.property === edge.property) &&
+      (e.kind === "assertion") === (edge.kind === "assertion"))
+    const other = matches.find(e => !e.inheritedFrom) ?? matches[0]
+    if (!other) return [{ edge }]
+    done.add(other)
+    return [edge.inheritedFrom && !other.inheritedFrom ? { edge: other, opposite: edge } : { edge, opposite: other }]
+  })
 }
 
 // Move only leaves into their owner. A shared node, a nested whole or a node
@@ -283,12 +323,22 @@ export function presentDiagram(
     const foldLabel = grouped ? open ? "Fold members" : "Show as nodes" : undefined
     return graphNode(node, rows, foldLabel, allRows.has(node.id))
   })
-  const edges: CanvasEdge[] = visible.edges.filter(e => !folded(e.source) && !folded(e.target)).map(e => {
-    const card = options.cardinalities ? multiplicity(e) : ""
-    return { ...e, label: edgeLabel(e), cardinalityLabel: card ? `[${card}]` : undefined }
-  })
+  const labels = new Map(graph.nodes.flatMap(n => [[n.id, n.label], [n.iri, n.label]]))
+  // The line may show the inverse, so the tooltip quotes what the ontology says.
+  const statement = (e: DiagramEdge) => [labels.get(e.source), edgeLabel(e), labels.get(e.target)].join(" → ")
+    + (e.inheritedFrom ? ` (inherited from ${labels.get(e.inheritedFrom) ?? e.inheritedFrom})` : "")
+  const cardinality = (e: DiagramEdge | undefined) => {
+    const card = e && options.cardinalities ? multiplicity(e) : ""
+    return card ? `[${card}]` : undefined
+  }
+  const shown = visible.edges.filter(e => !folded(e.source) && !folded(e.target))
+  const edges = pairInverses(shown).map(({ edge, opposite }): CanvasEdge => ({
+    ...edge, label: edgeLabel(edge), cardinalityLabel: cardinality(edge), sourceCardinalityLabel: cardinality(opposite),
+    ...(opposite ? { inverse: { property: opposite.property, label: edgeLabel(opposite) } } : {}),
+    ...(edge.inverse || opposite ? { tooltip: ["Declared in the ontology:", statement(edge), ...(opposite ? [statement(opposite)] : [])].join("\n") } : {}),
+  }))
   for (const e of visible.derivedEdges) {
     edges.push({ ...e, ...indirectLabel(e), kind: "derived" })
   }
-  return { nodes, edges, shownIds: new Set(visible.nodes.map(n => n.id)) }
+  return { nodes: withSpaceForLinks(nodes, edges), edges, shownIds: new Set(visible.nodes.map(n => n.id)) }
 }

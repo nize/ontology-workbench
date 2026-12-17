@@ -15,7 +15,8 @@ const state: SavedDiagram = {
       { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', isCenter: true, kind: 'class', neighbors: { direct: ['b'], inherited: ['c'] } },
       { id: 'b', iri: 'urn:Product', label: 'Product', isCenter: false, kind: 'class' }
     ],
-    edges: [{ id: 'c', source: 'a', target: 'b', property: 'urn:hasPart', kind: 'min', cardinality: 1 }]
+    edges: [{ id: 'c', source: 'a', target: 'b', property: 'urn:hasPart', kind: 'min', cardinality: 1,
+      inverse: { property: 'urn:isPartOf', label: 'is part of' } }]
   },
   positions: { a: { x: 15, y: 20 } }, viewport: { x: -40, y: 1.5, zoom: 2 },
   expandedIds: ['a'], hiddenIds: ['b'], unfoldedIds: ['a'],
@@ -49,6 +50,9 @@ describe('SavedDiagramsService', () => {
       .rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, version: 2 }, name)).rejects.toBeInstanceOf(BadRequestException);
     await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes: [] } }, name))
+      .rejects.toBeInstanceOf(BadRequestException);
+    const edges = state.graph.edges.map(edge => ({ ...edge, inverse: { property: 'urn:isPartOf' } }));
+    await expect(diagrams.save({ ...state, graph: { ...state.graph, edges } }, name))
       .rejects.toBeInstanceOf(BadRequestException);
     const nodes = state.graph.nodes.map(node => ({ ...node, neighbors: { direct: 'invalid', inherited: [] } }));
     await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes } }, name))

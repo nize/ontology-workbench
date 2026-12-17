@@ -194,7 +194,7 @@ function DiagramEditor({ initial, saved, name, scope, selected, open, overview, 
     </header>
     {graph.overviewMethod === "pitch" && <OverviewHighlights {...visible} select={select} />}
     {picker && <NeighborPicker key={picker.node?.id ?? "all"} {...picker} {...controls} omitted={omitted.size} close={() => setPicker(undefined)} />}
-    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} counts={counts} preferences={preferences} saved={saved} selected={selected}
+    <CanvasBoundary><DiagramCanvas ref={canvas} {...visible} counts={counts} options={options} preferences={preferences} saved={saved} selected={selected}
       onSelect={select} onFocus={focus} onExpand={(node, trigger) => setPicker({ node, trigger })} onFold={id => setUnfolded(prev => toggle(prev, id))}
       onMore={id => setAllRows(prev => toggle(prev, id))}
       onHide={controls.hide} /></CanvasBoundary>

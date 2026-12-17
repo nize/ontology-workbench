@@ -3,7 +3,7 @@
 import type { OntologyScope } from "@/lib/ontology-scope"
 import { useOntology } from "@/components/ontology-picker"
 import * as React from 'react'
-import { parsePreferences, relationshipDirection, type LayoutDirection, type LayoutPreferences } from '@/lib/relationship-preferences'
+import { directionBonus, parsePreferences, type LayoutDirection, type LayoutPreferences } from '@/lib/relationship-preferences'
 import type { LayoutEdge } from '@/lib/diagram-layout'
 
 const CHANGE_EVENT = 'workbench:relationship-layout'
@@ -50,7 +50,7 @@ export function RelationshipPreferences({ edges, preferences, onChange }: {
   preferences: LayoutPreferences
   onChange: (value: LayoutPreferences) => void
 }) {
-  const types = new Map<string, Pick<LayoutEdge, 'kind' | 'label' | 'property'>>()
+  const types = new Map<string, Pick<LayoutEdge, 'kind' | 'label' | 'property' | 'inverse'>>()
   for (const edge of edges) if (edge.property) types.set(edge.property, edge)
   for (const property of Object.keys(preferences)) if (!types.has(property)) types.set(property, { property })
   const options = [...types].map(([iri, edge]) => ({ iri, label: edge.label || iri.split(/[/#:]/).pop() || iri }))
@@ -58,23 +58,22 @@ export function RelationshipPreferences({ edges, preferences, onChange }: {
   const [selected, setSelected] = React.useState('')
   const iri = types.has(selected) ? selected : options[0]?.iri
   if (!iri) return null
-  const auto = relationshipDirection(types.get(iri)!, {})
+  const { [iri]: chosen, ...others } = preferences
+  const automatic = directionBonus(types.get(iri)!, others).directions.join(' or ') || 'any direction'
   const selectStyle = 'min-w-0 w-full rounded border bg-background px-2 py-1 text-xs'
   return <fieldset className="space-y-2 border-t pt-2">
-    <legend className="text-xs font-medium">Relationship layout</legend>
+    <legend className="text-xs font-medium">Preferred directions</legend>
+    <p className="text-[11px] text-muted-foreground">Followed where the diagram stays easy to read.</p>
     <label className="block space-y-1 text-xs">Relationship type
       <select className={selectStyle} value={iri} title={iri} onChange={(event) => setSelected(event.target.value)}>
         {options.map((option) => <option key={option.iri} value={option.iri} title={option.iri}>{option.label}</option>)}
       </select>
     </label>
     <label className="block space-y-1 text-xs">Source to target
-      <select className={selectStyle} value={preferences[iri] ?? 'auto'} onChange={(event) => {
-        const next = { ...preferences }
-        if (event.target.value === 'auto') delete next[iri]
-        else next[iri] = event.target.value as LayoutDirection
-        onChange(next)
+      <select className={selectStyle} value={chosen ?? 'auto'} onChange={(event) => {
+        onChange(event.target.value === 'auto' ? others : { ...preferences, [iri]: event.target.value as LayoutDirection })
       }}>
-        <option value="auto">Automatic ({directions[auto].toLowerCase()})</option>
+        <option value="auto">Automatic ({automatic})</option>
         {Object.entries(directions).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select>
     </label>

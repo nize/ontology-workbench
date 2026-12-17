@@ -69,11 +69,15 @@ export class OverviewService {
     const ranked = selectOverviewClasses(iris, relations, method, limits.nodes);
     const ids = new Map(ranked.map(iri => [iri, diagramId(['node', iri])]));
     const included = relations.filter(r => ids.has(r.source) && ids.has(r.target));
-    const edges: DiagramEdge[] = selectOverviewRelations(ranked, included, method, limits.edges).map(r => ({
+    const selected = selectOverviewRelations(ranked, included, method, limits.edges);
+    const inverses = await this.diagrams.inverseProperties(
+      [...new Set(selected.filter(r => r.kind !== 'subClassOf').map(r => r.property))], workspace, lang);
+    const edges: DiagramEdge[] = selected.map(r => ({
       ...r, id: diagramId(['edge', r.source, r.property, r.target, r.kind, r.cardinality ?? '']),
       source: ids.get(r.source)!, target: ids.get(r.target)!,
       ...(transitive.has(r.property) ? { transitive: true } : {}),
       label: r.kind === 'subClassOf' ? 'subclass of' : label(r.property),
+      ...(inverses.has(r.property) ? { inverse: inverses.get(r.property) } : {}),
     }));
     const nodes = await this.diagrams.enrichNodes(ranked.map(iri => ({
       iri, id: ids.get(iri)!, label: label(iri), kind: 'class', isCenter: false,

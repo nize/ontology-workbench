@@ -1,7 +1,7 @@
 # Frontend
 
 ## Stack
-- Next.js, React, Tailwind, shadcn/ui, TanStack Query, ELK (elkjs), HTML node cards and SVG connectors
+- Next.js, React, Tailwind, shadcn/ui, TanStack Query, HTML node cards and SVG connectors
 
 ## Env
 Create `.env`:
@@ -32,10 +32,14 @@ The URL records the chosen method. Named diagrams keep their original selection 
 
 Click a node to inspect it in the details panel. Hover over the node or focus its title with the keyboard to add its neighbors, focus the diagram there, or hide it. Drag the node title to move it. Drag the background to pan, or use the wheel to zoom. The bottom-right controls arrange and fit the diagram.
 
+New neighbors take the best free place near the nodes they are connected to. Nodes that are already in the diagram stay where they are. Use **Arrange diagram** to lay out everything again. Nodes with many relationships are taller, which gives every line and label its own place.
+
+Where the ontology declares an inverse for a property, the diagram shows the label that reads left to right or top to bottom. A relationship stated with both properties is one line. Hover over its label to see what the ontology declares.
+
 By default, nodes show just their names. Classes are rounded rectangles and individuals are violet ovals. Select a node to inspect its properties in the details panel.
 
 Turn on **View → Compact mode** to show properties inside classes. Leaf parts move into their wholes, and individual values move into their classifiers or enumerations. Shared members, the diagram focus, expanded nodes and members with other visible links stay on the canvas. Click an inline member to inspect it. Use **Show more** to read a longer list, or **Show as nodes** to restore the member nodes and their arrows for one class. **Fold members** brings them back inside.
 
-**View** also lets you toggle cardinalities and choose a source-to-target direction for a relationship. Cardinalities appear near arrow targets or beside inline members. Layout preferences are stored per workspace in the browser.
+**View** also lets you toggle cardinalities and choose a preferred source-to-target direction for a relationship. By default, superclasses go above their subclasses and wholes above their parts. A preferred direction counts for less than a crossing, so the layout ignores it where the diagram would become harder to read. Cardinalities appear next to the node they count, or beside inline members. Layout preferences are stored per workspace in the browser.
 
 Open **Diagrams** to save or load a named snapshot of the current workspace. Snapshots include the graph, node positions, zoom and pan, hidden and expanded nodes, compact mode, member lists and layout preferences.
