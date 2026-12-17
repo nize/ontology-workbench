@@ -14,6 +14,9 @@ jobs:
           node-version: 20
           cache: 'pnpm'
       - run: pnpm install
+      # The other packages import the built output of @acme/shared.
+      - name: Build shared package
+        run: pnpm --filter @acme/shared build
       - name: Unit tests
         run: pnpm test:unit
       - name: E2E (backend, optional Fuseki)
