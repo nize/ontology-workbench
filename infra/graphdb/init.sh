@@ -5,31 +5,35 @@
 # Usage: infra/graphdb/init.sh [--reset]
 #
 # Env:
-#   GRAPHDB_URL       GraphDB base URL (default http://localhost:7200)
-#   GRAPHDB_REPO      Ontology repository id (default acme)
-#   WORKBENCH_GRAPHDB_ENDPOINT   Shared state endpoint used by the backend
-#   GRAPHDB_DIAGRAMS_REPO        Optional local state repository id (legacy setting)
-#   FIXTURES_DIR      Directory with the .ttl fixtures (default packages/backend/fixtures)
-#   GRAPHDB_FIXTURES  Space-separated fixture files to load
+#   GRAPHDB_URL                  GraphDB base URL (default http://localhost:7200)
+#   GRAPHDB_REPO                 Ontology repository id (default acme)
+#   WORKBENCH_GRAPHDB_ENDPOINT   Common application state endpoint used by the backend
+#   WORKBENCH_GRAPHDB_REPO       Optional local application repository id (default workbench)
+#   GRAPHDB_DIAGRAMS_REPO        Legacy alias for WORKBENCH_GRAPHDB_REPO
+#   FIXTURES_DIR                 Directory with the .ttl fixtures (default packages/backend/fixtures)
+#   GRAPHDB_FIXTURES             Space-separated fixture files to load
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 GRAPHDB_URL=${GRAPHDB_URL:-http://localhost:7200}
 GRAPHDB_REPO=${GRAPHDB_REPO:-acme}
-# Use the same state endpoint as the backend, even if it originally browsed a different
-# ontology from the one this script seeds. An external state store is admin-managed.
+# Use the same common application repository as the backend for all views and settings.
+# An external application store is admin-managed.
 state_endpoint=${WORKBENCH_GRAPHDB_ENDPOINT:-${DIAGRAMS_GRAPHDB_ENDPOINT:-}}
-if [ -z "$state_endpoint" ] && [ -z "${GRAPHDB_DIAGRAMS_REPO:-}" ] && [ -n "${GRAPHDB_ENDPOINT:-}" ]; then
-  state_endpoint="${GRAPHDB_ENDPOINT%/}-diagrams"
+configured_repo=${WORKBENCH_GRAPHDB_REPO:-${GRAPHDB_DIAGRAMS_REPO:-}}
+if [ -z "$state_endpoint" ] && [ -z "$configured_repo" ] && [ -n "${GRAPHDB_ENDPOINT:-}" ]; then
+  case "${GRAPHDB_ENDPOINT%/}" in
+    */repositories/*) state_endpoint="${GRAPHDB_ENDPOINT%/repositories/*}/repositories/workbench" ;;
+  esac
 fi
-state_repo=${GRAPHDB_DIAGRAMS_REPO:-${GRAPHDB_REPO}-diagrams}
+state_repo=${configured_repo:-workbench}
 if [ -n "$state_endpoint" ]; then
   prefix="${GRAPHDB_URL%/}/repositories/"
   state_endpoint=${state_endpoint%/}
   case "$state_endpoint" in
     "$prefix"*)
       endpoint_id=${state_endpoint#"$prefix"}
-      if [ -n "${GRAPHDB_DIAGRAMS_REPO:-}" ] && [ "$GRAPHDB_DIAGRAMS_REPO" != "$endpoint_id" ]; then
+      if [ -n "$configured_repo" ] && [ "$configured_repo" != "$endpoint_id" ]; then
         echo "Conflicting workbench state repository settings" >&2
         exit 1
       fi

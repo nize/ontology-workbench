@@ -244,4 +244,28 @@ describe('DiagramService', () => {
       direct: [diagram.nodes.find(n => !n.isCenter)!.id], inherited: []
     });
   });
+
+  it('includes preferred-language definitions on concepts and attributes, preferring skos:definition over rdfs:comment', async () => {
+    await testingModule.get(GraphStoreService).update(`
+      PREFIX : <http://acme.example/ontology#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+      INSERT DATA { GRAPH {{workspace}} {
+        :Loan skos:definition "Money lent at interest."@en ;
+              rdfs:comment "Fallback comment."@en ;
+              skos:definition "Lån med ränta."@sv .
+        :accountNumber skos:definition "Unique identifier of the account."@en .
+      } }
+    `, {}, WORKSPACE_IRI);
+    const en = await service.getDiagram(LOAN_IRI, 1, WORKSPACE_IRI, 'en');
+    const byIri = new Map(en.nodes.map(n => [n.iri, n]));
+    expect(byIri.get(LOAN_IRI)?.definition).toBe('Money lent at interest.');
+    expect(byIri.get('http://acme.example/ontology#Account')?.definition).toBe('Generic financial account.');
+    expect(byIri.get(LOAN_IRI)?.attributes).toContainEqual(expect.objectContaining({
+      property: 'http://acme.example/ontology#accountNumber',
+      definition: 'Unique identifier of the account.'
+    }));
+    const sv = await service.getDiagram(LOAN_IRI, 1, WORKSPACE_IRI, 'sv');
+    expect(sv.nodes.find(n => n.iri === LOAN_IRI)?.definition).toBe('Lån med ränta.');
+  });
 });

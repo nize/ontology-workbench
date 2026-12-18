@@ -15,7 +15,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # One-shot initialization of separate ontology and diagram repositories
+  # One-shot initialization of the ontology repository and common workbench application repository
   graphdb-init:
     image: curlimages/curl:8.11.1
     entrypoint: [ "sh", "/graphdb/init.sh" ]
@@ -23,6 +23,7 @@ services:
       GRAPHDB_URL: http://graphdb:7200
       GRAPHDB_ENDPOINT: ${GRAPHDB_ENDPOINT:-}
       WORKBENCH_GRAPHDB_ENDPOINT: ${WORKBENCH_GRAPHDB_ENDPOINT:-${DIAGRAMS_GRAPHDB_ENDPOINT:-}}
+      WORKBENCH_GRAPHDB_REPO: ${WORKBENCH_GRAPHDB_REPO:-}
       GRAPHDB_REPO: ${GRAPHDB_REPO:-acme}
       GRAPHDB_DIAGRAMS_REPO: ${GRAPHDB_DIAGRAMS_REPO:-}
       FIXTURES_DIR: /fixtures

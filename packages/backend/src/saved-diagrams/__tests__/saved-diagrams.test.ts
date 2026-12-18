@@ -12,7 +12,8 @@ const state: SavedDiagram = {
   graph: {
     center: 'urn:Order', radius: 1, truncated: false,
     nodes: [
-      { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', isCenter: true, kind: 'class', neighbors: { direct: ['b'], inherited: ['c'] } },
+      { id: 'a', iri: 'urn:Order', label: 'Order\n"1"', definition: 'A customer order.', isCenter: true, kind: 'class', neighbors: { direct: ['b'], inherited: ['c'] },
+        attributes: [{ property: 'urn:orderId', label: 'order id', definition: 'Identifier of an order.', kind: 'exact', cardinality: 1 }] },
       { id: 'b', iri: 'urn:Product', label: 'Product', isCenter: false, kind: 'class' }
     ],
     edges: [{ id: 'c', source: 'a', target: 'b', property: 'urn:hasPart', kind: 'min', cardinality: 1,
@@ -57,6 +58,9 @@ describe('SavedDiagramsService', () => {
     const nodes = state.graph.nodes.map(node => ({ ...node, neighbors: { direct: 'invalid', inherited: [] } }));
     await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes } }, name))
       .rejects.toBeInstanceOf(BadRequestException);
+    const badDefNodes = state.graph.nodes.map(node => ({ ...node, definition: 42 }));
+    await expect(diagrams.save({ ...state, graph: { ...state.graph, nodes: badDefNodes } }, name))
+      .rejects.toBeInstanceOf(BadRequestException);
     expect(await diagrams.load(name)).toEqual(state);
   });
 
@@ -93,7 +97,7 @@ describe('diagram repositories', () => {
       }) }));
   });
 
-  it('sends direct SPARQL updates to the separate GraphDB repository', async () => {
+  it('defaults to the shared sibling workbench GraphDB repository when no explicit state endpoint is set', async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetch);
     const diagrams = new SavedDiagramsService(createWorkbenchStore({
@@ -102,7 +106,7 @@ describe('diagram repositories', () => {
     }));
     await diagrams.save(state, name);
     expect(fetch).toHaveBeenCalledWith(
-      'http://graphdb:7200/repositories/ontology-diagrams/statements',
+      'http://graphdb:7200/repositories/workbench/statements',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
@@ -111,6 +115,21 @@ describe('diagram repositories', () => {
         }),
         body: expect.stringContaining('WITH <urn:ontology-workbench:diagram-workspace:')
       })
+    );
+  });
+
+  it('continues to honor an explicit legacy DIAGRAMS_GRAPHDB_ENDPOINT override', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    const diagrams = new SavedDiagramsService(createWorkbenchStore({
+      GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/ontology/',
+      DIAGRAMS_GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/ontology-diagrams',
+      DIAGRAMS_GRAPHDB_AUTH_BASIC: 'writer:test'
+    }));
+    await diagrams.save(state, name);
+    expect(fetch).toHaveBeenCalledWith(
+      'http://graphdb:7200/repositories/ontology-diagrams/statements',
+      expect.objectContaining({ method: 'POST' })
     );
   });
 });

@@ -27,7 +27,7 @@ function optionalCount(value: unknown): boolean {
 function attribute(value: unknown): boolean {
   return record(value) && typeof value.property === 'string' && typeof value.label === 'string'
     && typeof value.kind === 'string' && restrictionKinds.includes(value.kind)
-    && optionalString(value.value) && optionalString(value.targetIri)
+    && optionalString(value.value) && optionalString(value.definition) && optionalString(value.targetIri)
     && optionalString(value.inheritedFrom) && optionalCount(value.cardinality);
 }
 
@@ -40,7 +40,8 @@ function graph(value: unknown): boolean {
   const nodeIds = new Set<string>();
   for (const node of value.nodes) {
     if (!record(node) || typeof node.id !== 'string' || !node.id || nodeIds.has(node.id)
-      || typeof node.iri !== 'string' || typeof node.label !== 'string' || typeof node.isCenter !== 'boolean'
+      || typeof node.iri !== 'string' || typeof node.label !== 'string' || !optionalString(node.definition)
+      || typeof node.isCenter !== 'boolean'
       || (node.kind !== 'class' && node.kind !== 'individual')
       || (node.superclasses !== undefined && !strings(node.superclasses))
       || (node.neighbors !== undefined && (!record(node.neighbors)

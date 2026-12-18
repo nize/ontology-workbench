@@ -9,10 +9,12 @@
 ## Key APIs
 - `GET /search?q=&type=&limit=&offset=` (+ metadata filters `definedBy`, `namespace`, `propertyKind`, `instanceOf`, `deprecated`, `fields`, and `facets=true`; see packages/backend/README.md)
 - `GET /types/tree?root=&depth=&workspace=`
+- `GET /entities/annotation-properties?workspace=&lang=` lists declared/used annotation properties in the active ontology.
 - `GET /entities/:iri?workspace=`
 - `GET /diagram?center=&radius=1&workspace=`
 - `GET /diagram/overview?workspace=&lang=&method=pitch|pagerank|hubs`
 - `GET /diagrams?workspace=` lists names. `GET /diagrams/by-name?name=&workspace=` and `PUT /diagrams/by-name?name=&workspace=` load and save versioned diagram snapshots.
+- `GET /settings` and `PUT /settings` read and update shared application settings (such as annotation IRIs excluded from the entity details side panel).
 
 ## Data Flow
 GraphDB → Backend (SPARQL SELECT/CONSTRUCT) → Normalized JSON → Frontend.
@@ -22,13 +24,13 @@ Indexer job (backend) extracts labels/comments to search index.
 
 The backend loads an admin-managed ontology catalog at startup. `GET /ontologies` publishes display labels and stable IDs. Each ontology request resolves its `ontology` parameter to a configured read-only repository client. A request-local context carries the selection through asynchronous SPARQL queries. Backend search indexes, class trees, individual lists and language caches include the ontology and workspace in their keys. The frontend also carries both through all requests, prefetches and query keys.
 
-A workspace selects a named graph within the selected ontology repository. Unscoped requests use that repository's default query dataset. One separate writable workbench repository stores diagram snapshots for all ontologies. Their names are scoped by ontology and workspace. The original repository keeps its legacy storage keys independently of the catalog default. See [configuring curated ontologies](ONTOLOGIES.md) for deployment and compatibility.
+A workspace selects a named graph within the selected ontology repository. Unscoped requests use that repository's default query dataset. One common writable application repository (default ID `workbench`, configurable via `WORKBENCH_GRAPHDB_ENDPOINT`) stores all persisted workbench state across every ontology: named diagram snapshots (scoped by ontology and workspace) and shared application settings (such as excluded side-panel annotations). The original repository keeps its legacy diagram storage keys independently of the catalog default. See [configuring curated ontologies](ONTOLOGIES.md) for deployment and compatibility.
 
 ## Inheritance and diagram presentation
 
 Fresh one-step diagrams start with up to 12 nodes including the focus, prioritizing direct links over inherited ones. The initial limit does not apply to two-step diagrams, overviews or saved selections. Snapshots distinguish initially omitted nodes from nodes hidden by the user. Only the latter can produce indirect links.
 
-A small **+** marks nodes with more neighbors to explore. Hover over a node or focus it with the keyboard to see how many. Select the **+** to open the neighbor picker. The count excludes visible nodes and compact members. The backend batches one-step lookups for the boundary and returns distinct direct and inherited neighbor IDs under the same limits as expansion. The browser combines these with known links in the diagram and updates the counts as visibility changes. The node count in the header opens visibility controls for the whole diagram, including disconnected nodes.
+A small **+** marks nodes with more neighbors to explore. Hover over a node or focus it with the keyboard to see how many. Select the **+** to open the neighbor picker. The count excludes visible nodes and compact members. The backend batches one-step lookups for the boundary and returns distinct direct and inherited neighbor IDs under the same limits as expansion. The browser combines these with known links in the diagram and updates the counts as visibility changes. The node count in the header opens visibility controls for the whole diagram, including disconnected nodes. Hovering over a concept or an attribute shows its preferred-language definition (`skos:definition` or `rdfs:comment`) in a popover tooltip instead of raw IRI text.
 
 For a single focus and its immediate neighbors, the layout places incoming and outgoing links beside the focus and the hierarchy above and below it. Wide sibling groups share a central line. Resizing the canvas refits an automatically positioned view while preserving manual pans and zooms. A fitted view shows lines and labels as well as nodes. When nodes grow beyond a view that showed the whole diagram, it is fitted again.
 

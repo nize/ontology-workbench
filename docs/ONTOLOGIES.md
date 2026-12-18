@@ -4,17 +4,17 @@ The **Ontology** picker opens the selected ontology's overview. The selection is
 
 ## Configure GraphDB
 
-1. Choose a repository for workbench state. Reuse the repository containing your saved diagrams on an existing installation. Give the workbench writer read/write access to this repository. Give the ontology reader read access to the content repositories.
+1. Create one **common application repository** (default ID: `workbench`) for all workbench state — saved diagram views for every ontology and shared application settings (such as hidden annotations). You do **not** create a separate view repository per ontology. Reuse your existing state repository if upgrading. Give the workbench writer read/write access to this repository, and give the ontology reader read access to the content repositories.
 2. Provision and load each content repository using your normal GraphDB administration tools. On a five-repository GraphDB Free installation, one state repository leaves room for four content repositories. The catalog registers existing repositories and consumes no repository slot.
 3. Give each ontology a stable ID, display label and GraphDB repository ID in a JSON catalog. Choose one of the IDs as `defaultId`. See [the FIBO and ACME example](../infra/ontologies/fibo-acme.json).
 4. Set `ONTOLOGY_CATALOG_FILE` to that file and restart the backend. Compose mounts `infra/ontologies/` read-only under `/etc/ontology-workbench/ontologies/`. For a host-run backend, an optional `ontologies.local.json` in its working directory is also recognized. Without either file, the existing single-repository configuration continues to work, including Fuseki and embedded Oxigraph.
 
-For a Compose installation with existing `fibo`, `acme` and `fibo-diagrams` repositories, use these settings in `infra/.env`.
+For a Compose installation with existing `fibo`, `acme` and `workbench` repositories, use these settings in `infra/.env`.
 
 ```dotenv
 BACKEND_SPARQL_DRIVER=graphdb
 GRAPHDB_ENDPOINT=http://graphdb:7200/repositories/fibo
-WORKBENCH_GRAPHDB_ENDPOINT=http://graphdb:7200/repositories/fibo-diagrams
+WORKBENCH_GRAPHDB_ENDPOINT=http://graphdb:7200/repositories/workbench
 ONTOLOGY_CATALOG_FILE=/etc/ontology-workbench/ontologies/fibo-acme.json
 ```
 

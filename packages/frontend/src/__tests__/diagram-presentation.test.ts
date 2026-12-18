@@ -311,4 +311,31 @@ describe("diagram editing", () => {
     ])
     expect(keyRelationships(view.nodes.filter(n => n.id === "loan"), view.edges)).toEqual([])
   })
+
+  it("carries concept and attribute definitions and human-readable provenance labels into compact rows", () => {
+    const data: DiagramResponse = {
+      ...graph,
+      nodes: [
+        node("whole", {
+          isCenter: true,
+          definition: "A composite concept.",
+          attributes: [
+            { property: "urn:code", label: "code", kind: "exact", cardinality: 1, definition: "Short identifier.", inheritedFrom: "urn:enum" },
+          ],
+        }),
+        node("part", { definition: "A component of the whole." }),
+        node("enum", { label: "Parent Entity", enumeration: true }),
+        node("value", { kind: "individual", definition: "One enumerated option." }),
+      ],
+    }
+    const view = present(data)
+    const whole = view.nodes.find(n => n.id === "whole")!
+    expect(whole.definition).toBe("A composite concept.")
+    expect(whole.rows).toEqual([
+      expect.objectContaining({ text: "Part · part [1..*]", definition: "A component of the whole." }),
+      expect.objectContaining({ text: "code [1]", definition: "Short identifier.", provenance: "urn:enum", provenanceLabel: "Parent Entity" }),
+    ])
+    const enumNode = view.nodes.find(n => n.id === "enum")!
+    expect(enumNode.rows[0]).toMatchObject({ text: "value", definition: "One enumerated option." })
+  })
 })

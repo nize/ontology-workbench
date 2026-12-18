@@ -54,7 +54,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ontology-catalog-'));
   env = {
     GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/fibo/',
-    WORKBENCH_GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/fibo-diagrams',
+    WORKBENCH_GRAPHDB_ENDPOINT: 'http://graphdb:7200/repositories/workbench',
     ONTOLOGY_CATALOG_FILE: join(dir, 'catalog.json'),
     DEFAULT_WORKSPACE: workspace
   };
@@ -130,8 +130,23 @@ describe('curated ontology API', () => {
     expect(reader).not.toBe(app.get(WORKBENCH_STORE));
   });
 
+  it('persists shared application settings in the common workbench store without requiring an ontology parameter', async () => {
+    expect(await json('/settings')).toEqual({ excludedAnnotations: [] });
+    const updated = { excludedAnnotations: ['http://www.w3.org/2000/01/rdf-schema#isDefinedBy'] };
+    const putRes = await fetch(url + '/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updated)
+    });
+    expect(putRes.status).toBe(200);
+    expect(await putRes.json()).toEqual(updated);
+    expect(await json('/settings')).toEqual(updated);
+    const props = await json(`/entities/annotation-properties?ontology=finance&workspace=${workspace}`);
+    expect(props).toContainEqual({ iri: 'http://www.w3.org/2000/01/rdf-schema#label' });
+  });
+
   it('rejects unknown, repeated and empty IDs on reads and writes without falling back', async () => {
-    for (const [query, status] of [['ontology=fibo-diagrams', 404], ['ontology=', 400], ['ontology=finance&ontology=enterprise', 400]] as const) {
+    for (const [query, status] of [['ontology=workbench', 404], ['ontology=', 400], ['ontology=finance&ontology=enterprise', 400]] as const) {
       expect((await fetch(url + `/types/tree?${query}`)).status).toBe(status);
       expect((await fetch(url + `/diagrams/by-name?name=Invalid&${query}`, { method: 'PUT',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot('Invalid')) })).status).toBe(status);
@@ -145,7 +160,7 @@ describe('catalog configuration', () => {
     { defaultId: 'missing', ontologies: entries },
     { defaultId: 'finance', ontologies: [entries[0], entries[0]] },
     { defaultId: 'finance', ontologies: [entries[0], { ...entries[0], id: 'alias' }] },
-    { defaultId: 'finance', ontologies: [{ ...entries[0], repository: 'fibo-diagrams' }] },
+    { defaultId: 'finance', ontologies: [{ ...entries[0], repository: 'workbench' }] },
     { defaultId: 'finance', ontologies: [{ ...entries[0], repository: '../other' }] },
     { defaultId: 'finance', ontologies: [] }
   ])('rejects invalid configuration before opening any repositories', async invalid => {

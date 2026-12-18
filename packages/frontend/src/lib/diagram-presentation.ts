@@ -114,6 +114,8 @@ interface Member {
   text: string
   iri?: string
   provenance?: string
+  definition?: string
+  provenanceLabel?: string
 }
 
 export interface CanvasNode extends DiagramNode, LayoutNode {
@@ -166,10 +168,15 @@ export function keyRelationships(nodes: CanvasNode[], edges: CanvasEdge[]) {
   return examples
 }
 
-function attributeRow(a: DiagramAttribute, options: ViewOptions): Member {
+function attributeRow(a: DiagramAttribute, options: ViewOptions, labels: ReadonlyMap<string, string>): Member {
   const count = options.cardinalities ? multiplicity(a) : ""
-  return { text: a.label + (a.value ? `: ${a.value}` : "") + (count ? ` [${count}]` : ""),
-    iri: a.targetIri, provenance: a.inheritedFrom }
+  return {
+    text: a.label + (a.value ? `: ${a.value}` : "") + (count ? ` [${count}]` : ""),
+    iri: a.targetIri,
+    provenance: a.inheritedFrom,
+    ...(a.definition ? { definition: a.definition } : {}),
+    ...(a.inheritedFrom ? { provenanceLabel: labels.get(a.inheritedFrom) } : {}),
+  }
 }
 
 // The two visible cards supply the subject and final object. Each line
@@ -264,7 +271,9 @@ function pairInverses(edges: DiagramEdge[]) {
 
 // Move only leaves into their owner. A shared node, a nested whole or a node
 // on a path through a hidden entity must keep its own visible connections.
-function inlineMembers(visible: ReturnType<typeof applyHiddenNodes>, expanded: ReadonlySet<string>, options: ViewOptions) {
+function inlineMembers(
+  visible: ReturnType<typeof applyHiddenNodes>, expanded: ReadonlySet<string>, options: ViewOptions, labels: ReadonlyMap<string, string>
+) {
   const groups = new Map<string, Member[]>()
   const owners = new Map<string, string>()
   if (!options.compact) return { groups, owners }
@@ -299,7 +308,13 @@ function inlineMembers(visible: ReturnType<typeof applyHiddenNodes>, expanded: R
     const card = options.cardinalities && !value ? multiplicity(edge) : ""
     const text = (value ? "" : "Part · ") + member.label + (card ? ` [${card}]` : "")
     if (!items.some(row => row.iri === member.iri && row.text === text && row.provenance === edge.inheritedFrom))
-      items.push({ text, iri: member.iri, provenance: edge.inheritedFrom })
+      items.push({
+        text,
+        iri: member.iri,
+        provenance: edge.inheritedFrom,
+        ...(member.definition ? { definition: member.definition } : {}),
+        ...(edge.inheritedFrom ? { provenanceLabel: labels.get(edge.inheritedFrom) } : {}),
+      })
     groups.set(owner.id, items)
   }
   return { groups, owners }
@@ -310,7 +325,8 @@ export function presentDiagram(
   expanded: ReadonlySet<string>, allRows: ReadonlySet<string> = new Set(),
 ): { nodes: CanvasNode[]; edges: CanvasEdge[]; shownIds: ReadonlySet<string> } {
   const visible = applyHiddenNodes(graph, hidden, options)
-  const { groups, owners } = inlineMembers(visible, expanded, options)
+  const labels = new Map(graph.nodes.flatMap(n => [[n.id, n.label], [n.iri, n.label]]))
+  const { groups, owners } = inlineMembers(visible, expanded, options, labels)
   const folded = (id: string) => {
     const owner = owners.get(id)
     return owner !== undefined && !unfolded.has(owner)
@@ -318,12 +334,11 @@ export function presentDiagram(
   const nodes = visible.nodes.filter(node => !folded(node.id)).map(node => {
     const grouped = groups.get(node.id)
     const open = unfolded.has(node.id)
-    const attributes = options.compact ? (node.attributes ?? []).map(a => attributeRow(a, options)) : []
+    const attributes = options.compact ? (node.attributes ?? []).map(a => attributeRow(a, options, labels)) : []
     const rows = grouped && !open ? [...grouped, ...attributes] : attributes
     const foldLabel = grouped ? open ? "Fold members" : "Show as nodes" : undefined
     return graphNode(node, rows, foldLabel, allRows.has(node.id))
   })
-  const labels = new Map(graph.nodes.flatMap(n => [[n.id, n.label], [n.iri, n.label]]))
   // The line may show the inverse, so the tooltip quotes what the ontology says.
   const statement = (e: DiagramEdge) => [labels.get(e.source), edgeLabel(e), labels.get(e.target)].join(" → ")
     + (e.inheritedFrom ? ` (inherited from ${labels.get(e.inheritedFrom) ?? e.inheritedFrom})` : "")

@@ -1,4 +1,4 @@
-import { type ClassProperty, type EntityAnnotation, EntityType } from '@acme/shared';
+import { type AnnotationPropertyOption, type ClassProperty, type EntityAnnotation, EntityType } from '@acme/shared';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 
 import { GraphStoreService } from '../sparql/graphStore.service.js';
@@ -107,6 +107,39 @@ const ANNOTATIONS_QUERY = `
     {{graphEnd}}
   }
   ORDER BY ?predicate LANG(?value) ?value
+`;
+
+const ANNOTATION_PROPERTIES_QUERY = `
+  PREFIX owl: <http://www.w3.org/2002/07/owl#>
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+  SELECT DISTINCT ?predicate ?propertyLabel
+  WHERE {
+    {{graphStart}}
+      {
+        ?predicate a owl:AnnotationProperty .
+      }
+      UNION
+      {
+        VALUES ?predicate {
+          rdfs:label rdfs:comment rdfs:seeAlso rdfs:isDefinedBy
+          owl:versionInfo owl:priorVersion owl:backwardCompatibleWith
+          owl:incompatibleWith owl:deprecated
+          skos:prefLabel skos:altLabel skos:hiddenLabel skos:definition
+          skos:note skos:scopeNote skos:example skos:editorialNote
+          skos:changeNote skos:historyNote
+          <http://purl.org/dc/elements/1.1/source> <http://purl.org/dc/terms/source>
+        }
+        FILTER EXISTS { ?s ?predicate ?o }
+      }
+      FILTER(isIRI(?predicate))
+      OPTIONAL {
+        ?predicate (rdfs:label|skos:prefLabel) ?propertyLabel .
+        FILTER(isLiteral(?propertyLabel))
+      }
+    {{graphEnd}}
+  }
+  ORDER BY ?predicate
 `;
 
 const CLASS_SUPERCLASS_QUERY = `
@@ -362,6 +395,33 @@ export class EntitiesService {
     }
 
     return { type: entityType, types: Array.from(typeIris).sort() };
+  }
+
+  async listAnnotationProperties(workspace?: string, lang = DEFAULT_LANGUAGE): Promise<AnnotationPropertyOption[]> {
+    const rows = await this.graphStore.select(
+      this.prepareQuery(ANNOTATION_PROPERTIES_QUERY, workspace),
+      {},
+      workspace,
+      EXPLICIT_STATEMENTS
+    );
+    const byPredicate = new Map<string, LiteralValue[]>();
+    for (const row of rows) {
+      const iri = row.predicate?.value;
+      if (!iri) continue;
+      const list = byPredicate.get(iri) ?? [];
+      if (row.propertyLabel?.type === 'literal' && row.propertyLabel.value.trim()) {
+        list.push(toLiteral(row.propertyLabel));
+      }
+      byPredicate.set(iri, list);
+    }
+    const displayName = (iri: string, label?: string) => label || iri.split(/[#/]/).pop() || iri;
+    return [...byPredicate.entries()]
+      .map(([iri, labels]): AnnotationPropertyOption => {
+        const label = pickByLanguage(labels, lang)?.value;
+        return label ? { iri, label } : { iri };
+      })
+      .sort((a, b) => displayName(a.iri, a.label).localeCompare(displayName(b.iri, b.label), undefined, { sensitivity: 'base' })
+        || a.iri.localeCompare(b.iri));
   }
 
   async getEntityDetails(iri: string, workspace?: string, lang = DEFAULT_LANGUAGE): Promise<EntityDetails> {

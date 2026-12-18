@@ -2,12 +2,13 @@
 
 import type { OntologyScope } from "@/lib/ontology-scope"
 import * as React from "react"
-import { Check, Copy, Diamond, ListTree, Loader2 } from "lucide-react"
+import { Check, Copy, Diamond, EyeOff, ListTree, Loader2 } from "lucide-react"
 import Link from "next/link"
 import { definitionLinks } from "@/lib/definition-links"
 import { useRouter, useSearchParams } from "next/navigation"
 
 import { RevealType } from "./hierarchy-navigation"
+import { OpenSettings } from "./workbench-settings"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
@@ -17,6 +18,8 @@ import { useIndividuals } from "@/hooks/use-individuals"
 import { usePreferredLanguage } from "@/hooks/use-preferred-language"
 import { pickByLanguage } from "@acme/shared"
 import { useVocabulary } from "@/hooks/use-vocabulary"
+import { useWorkbenchSettings } from "@/hooks/use-workbench-settings"
+import { filterVisibleAnnotations } from "@/lib/workbench-settings"
 import { entityRelationships, type RelationshipFacts } from "@/lib/entity-relationships"
 import { splitInheritedValues } from "@/lib/inherited-values"
 import { readCenter } from "@/lib/url-state"
@@ -31,6 +34,8 @@ interface EntityDetailsPanelProps {
 
 export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
   const revealType = React.useContext(RevealType)
+  const openSettings = React.useContext(OpenSettings)
+  const { excludedSet } = useWorkbenchSettings()
   const { data: entity, isLoading, error, refetch } = useEntity(iri, scope)
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -155,13 +160,19 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
     </li>
   }
 
+  const candidateAnnotations = (entity.annotations ?? [])
+    .filter(a => a.values.length > 0)
+    .filter(({ predicate }) => !omitRepeatedLabel || (
+      predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
+      predicate !== "http://www.w3.org/2004/02/skos/core#prefLabel"
+    ))
+  const { visible: visibleAnnotations, hiddenCount: hiddenAnnotationCount } = filterVisibleAnnotations(
+    candidateAnnotations,
+    excludedSet
+  )
+
   const renderAnnotations = () => {
-    const annotationFields = (entity.annotations ?? [])
-      .filter(a => a.values.length > 0)
-      .filter(({ predicate }) => !omitRepeatedLabel || (
-        predicate !== "http://www.w3.org/2000/01/rdf-schema#label" &&
-        predicate !== "http://www.w3.org/2004/02/skos/core#prefLabel"
-      ))
+    const annotationFields = visibleAnnotations
       .sort((a, b) => Number(b.predicate === definition) - Number(a.predicate === definition))
       .map(({ predicate, label, values }) => {
         const name = iriDisplayName(predicate)
@@ -308,6 +319,21 @@ export function EntityDetailsPanel({ iri, scope }: EntityDetailsPanelProps) {
               ))}
             </div>
           </Section>
+        )}
+
+        {openSettings && (
+          <div className="border-t pt-3">
+            <button
+              type="button"
+              onClick={openSettings}
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:underline"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              {hiddenAnnotationCount > 0
+                ? `${hiddenAnnotationCount} ${hiddenAnnotationCount === 1 ? "annotation" : "annotations"} hidden · Manage`
+                : "Manage hidden annotations"}
+            </button>
+          </div>
         )}
 
       </div>

@@ -23,8 +23,11 @@ Browser ──> your reverse proxy ──> frontend :3000 ──> backend :4000 
 
 **GraphDB repository**
 
-- Grant read access to the ontology repository. Create a separate diagram repository
-  and grant the backend read/write access there to enable saving layouts by name.
+- Grant read access to each ontology repository. Create **one** common writable
+  application repository (default ID: `workbench`) and grant the backend read/write
+  access there to enable saving named views for all ontologies and persisting
+  application settings (such as hidden side-panel annotations). You do not need a
+  separate state repository per ontology.
 - Use a repository **without inference** (the `empty` ruleset). With inference,
   transitive `rdfs:subClassOf` results flatten the type tree.
 - The type tree shows resources typed `owl:Class` or `rdfs:Class`, arranged by
@@ -57,7 +60,7 @@ digests, SBOMs and scan reports are on the
 |---|---|---|
 | backend | `GRAPHDB_ENDPOINT` | **Required.** `http://<host>:7200/repositories/<repository-id>` |
 | backend | `GRAPHDB_AUTH_BASIC` | `user:password`, if GraphDB has security enabled. Store it as a secret. |
-| backend | `WORKBENCH_GRAPHDB_ENDPOINT` | One writable repository for all application state. Also accepts the older `DIAGRAMS_GRAPHDB_ENDPOINT`. Defaults to the original ontology endpoint with `-diagrams` appended. |
+| backend | `WORKBENCH_GRAPHDB_ENDPOINT` | One common writable application repository for all persisted state (saved views for every ontology and shared settings). Defaults to the sibling `workbench` repository on the same GraphDB server as `GRAPHDB_ENDPOINT`. Also accepts the older `DIAGRAMS_GRAPHDB_ENDPOINT`. |
 | backend | `ONTOLOGY_CATALOG_FILE` | Optional [catalog of existing repositories](ONTOLOGIES.md). Mount its JSON file read-only at this path in the backend container. |
 | backend | `WORKBENCH_GRAPHDB_AUTH_BASIC` | Optional separate writer credential. Falls back to `DIAGRAMS_GRAPHDB_AUTH_BASIC` and then `GRAPHDB_AUTH_BASIC`. |
 | backend | `REQUEST_TIMEOUT_MS` | Optional timeout for GraphDB requests |

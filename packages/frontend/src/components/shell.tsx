@@ -4,7 +4,7 @@ import { OntologyPicker, useOntology } from "@/components/ontology-picker"
 import * as React from "react"
 import Link from "next/link"
 import { ImperativePanelHandle } from "react-resizable-panels"
-import { Search, PanelLeft, PanelRight } from "lucide-react"
+import { Search, PanelLeft, PanelRight, Settings } from "lucide-react"
 import { useSearchParams, useRouter, usePathname } from "next/navigation"
 
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -14,6 +14,7 @@ import { VocabularyToggle } from "@/components/vocabulary-toggle"
 import { LanguageSelect } from "@/components/language-select"
 import { EntityDetailsPanel } from "@/components/entity-details"
 import { RevealType } from "./hierarchy-navigation"
+import { OpenSettings, WorkbenchSettingsDialog } from "@/components/workbench-settings"
 import { TypeNavigator } from "@/components/type-navigator"
 import { GlobalSearch } from "@/components/global-search"
 import { DevTelemetry } from "@/components/dev-telemetry"
@@ -46,6 +47,8 @@ export function Shell({ children, nav, details }: ShellProps) {
 
   const [request, setRequest] = React.useState<{ iri: string } | null>(null)
   const [mobileTree, setMobileTree] = React.useState(false)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const openSettings = React.useCallback(() => setSettingsOpen(true), [])
   const revealType = (iri: string) => {
     setRequest({ iri })
     if (isDesktop) leftPanelRef.current?.expand()
@@ -127,7 +130,7 @@ export function Shell({ children, nav, details }: ShellProps) {
 
   if (!isDesktop) {
     return (
-      <RevealType.Provider value={revealType}><div className="flex flex-col h-screen bg-background text-foreground">
+      <OpenSettings.Provider value={openSettings}><RevealType.Provider value={revealType}><div className="flex flex-col h-screen bg-background text-foreground">
         <header className="flex flex-wrap items-center justify-between gap-2 p-4 border-b">
           {workbenchLink}
           <OntologyPicker />
@@ -137,6 +140,9 @@ export function Shell({ children, nav, details }: ShellProps) {
              </Button>
              <LanguageSelect scope={scope} />
              <VocabularyToggle />
+             <Button variant="ghost" size="icon" onClick={openSettings} title="Workbench settings" aria-label="Workbench settings">
+               <Settings className="h-5 w-5" />
+             </Button>
              <ThemeToggle />
           </div>
         </header>
@@ -155,12 +161,13 @@ export function Shell({ children, nav, details }: ShellProps) {
             <div className="min-h-0 flex-1"><EntityDetailsPanel iri={entityIri} scope={scope} /></div>
           </aside>
         )}
-      </div></RevealType.Provider>
+        <WorkbenchSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} scope={scope} />
+      </div></RevealType.Provider></OpenSettings.Provider>
     )
   }
 
   return (
-    <RevealType.Provider value={revealType}><div className="h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
+    <OpenSettings.Provider value={openSettings}><RevealType.Provider value={revealType}><div className="h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
       <header className="flex items-center justify-between px-4 py-2 border-b h-14 shrink-0">
         <div className="flex items-center gap-4">
           <div className="text-lg">{workbenchLink}</div>
@@ -181,6 +188,9 @@ export function Shell({ children, nav, details }: ShellProps) {
           </Button>
           <LanguageSelect scope={scope} />
           <VocabularyToggle />
+          <Button variant="ghost" size="icon" onClick={openSettings} title="Workbench settings" aria-label="Workbench settings">
+            <Settings className="h-5 w-5" />
+          </Button>
           <ThemeToggle />
         </div>
       </header>
@@ -234,6 +244,7 @@ export function Shell({ children, nav, details }: ShellProps) {
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
-    </div></RevealType.Provider>
+      <WorkbenchSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} scope={scope} />
+    </div></RevealType.Provider></OpenSettings.Provider>
   )
 }

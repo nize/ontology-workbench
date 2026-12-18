@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Crosshair, EyeOff, Focus, GitBranch, Maximize, Minus, Plus, Workflow } from "lucide-react"
+import * as Tooltip from "@radix-ui/react-tooltip"
+import { Crosshair, EyeOff, Focus, Maximize, Minus, Plus, Workflow } from "lucide-react"
 import type { SavedDiagram } from "@acme/shared"
 
 import { RevealType } from "./hierarchy-navigation"
@@ -203,7 +204,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       setCamera(prev => scaleAt(prev, p, factor))
     }
   }
-  return <div ref={surface} aria-label="Diagram canvas" className="diagram-surface diagram-graph relative min-h-0 flex-1 touch-none overflow-hidden"
+  return <Tooltip.Provider delayDuration={350} skipDelayDuration={200}><div ref={surface} aria-label="Diagram canvas" className="diagram-surface diagram-graph relative min-h-0 flex-1 touch-none overflow-hidden"
     onPointerDown={e => start(e)} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
     onClickCapture={e => { if (suppressClick.current) { e.stopPropagation(); suppressClick.current = false } }}>
     <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.zoom})` }}>
@@ -247,22 +248,30 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
         const card = <div data-node-iri={node.iri} key={node.id} className={cn("diagram-card group absolute rounded-md border bg-card text-card-foreground shadow-sm",
         node.kind === "individual" && "diagram-individual", node.isCenter && "diagram-focus", selected === node.iri && "diagram-selected")}
         style={{ left: node.x, top: node.y, width: node.width, height: node.height }} onPointerDown={e => e.stopPropagation()}>
-        <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
-          style={{ height: node.titleHeight + node.height - node.contentHeight }} title={`${node.label}\n${node.iri}`} aria-label={`Select ${node.label}`}
-          aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
-          <span className="flex max-w-full items-center gap-1">
-            {node.isCenter && <Crosshair aria-label="Focus" className="sr-only" />}
-            <span className="diagram-node-label truncate">{node.label}</span>
-          </span>
-        </button>
-        {node.rows.map((row, i) => <button key={i} type="button" disabled={!row.iri && !row.provenance}
-          onClick={() => onSelect((row.iri ?? row.provenance)!)}
-          title={row.text + (row.provenance ? ` · Inherited from ${row.provenance}` : "")}
-          className={cn("diagram-field block h-[21px] w-full truncate border-t px-2.5 text-left text-xs enabled:hover:bg-muted",
+        <DefinitionTooltip heading={node.label} definition={node.definition} side="bottom">
+          <button type="button" className="diagram-node-title flex w-full cursor-grab flex-col items-center justify-center truncate px-3 text-sm font-medium active:cursor-grabbing"
+            style={{ height: node.titleHeight + node.height - node.contentHeight }} aria-label={`Select ${node.label}`}
+            aria-pressed={selected === node.iri} onPointerDown={e => start(e, node.id)} onClick={() => onSelect(node.iri)}>
+            <span className="flex max-w-full items-center gap-1">
+              {node.isCenter && <Crosshair aria-label="Focus" className="sr-only" />}
+              <span className="diagram-node-label truncate">{node.label}</span>
+            </span>
+          </button>
+        </DefinitionTooltip>
+        {node.rows.map((row, i) => {
+          const target = row.iri ?? row.provenance
+          const meta = row.provenance ? `Inherited from ${row.provenanceLabel ?? iriFragment(row.provenance)}` : undefined
+          const className = cn("diagram-field block h-[21px] w-full truncate border-t px-2.5 text-left text-xs",
+            target ? "hover:bg-muted" : "cursor-default",
             row.iri && selected === row.iri && "bg-sky-200 dark:bg-sky-800",
-            row.provenance && "italic text-muted-foreground")}>
-          {row.provenance && <span aria-label="Inherited">↳ </span>}{row.text}
-        </button>)}
+            row.provenance && "italic text-muted-foreground")
+          const content = <>{row.provenance && <span aria-label="Inherited">↳ </span>}{row.text}</>
+          return <DefinitionTooltip key={i} heading={row.text} definition={row.definition} meta={meta} side="right">
+            {target
+              ? <button type="button" onClick={() => onSelect(target)} className={className}>{content}</button>
+              : <div className={className}>{content}</div>}
+          </DefinitionTooltip>
+        })}
         {node.moreLabel && <button className="diagram-fold block w-full text-sky-700 hover:bg-muted dark:text-sky-300"
           onClick={() => onMore(node.id)}>{node.moreLabel}</button>}
         {node.foldLabel && <button className="diagram-fold block h-6 w-full border-t text-xs text-sky-700 hover:bg-muted dark:text-sky-300"
@@ -273,13 +282,12 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
           <Plus aria-hidden="true" size={14} strokeWidth={2.5} />
           <span>+{count}</span>
         </button>}
-        <div className={cn("diagram-node-actions absolute -top-7 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex", count ? "right-5" : "right-0")}>
+        {!node.isCenter && <div className={cn("diagram-node-actions absolute -top-7 hidden h-7 items-end pb-0.5 group-hover:flex group-focus-within:flex", count ? "right-5" : "right-0")}>
           <div className="flex rounded border bg-background shadow-sm">
-            <NodeAction label="Add neighbors" onClick={e => onExpand(node, e.currentTarget)}><GitBranch /></NodeAction>
-            <NodeAction label="Focus diagram here" disabled={node.isCenter} onClick={() => onFocus(node.iri)}><Focus /></NodeAction>
-            <NodeAction label="Hide node" disabled={node.isCenter} onClick={() => onHide(node.id)}><EyeOff /></NodeAction>
+            <NodeAction label="Focus diagram here" onClick={() => onFocus(node.iri)}><Focus /></NodeAction>
+            <NodeAction label="Hide node" onClick={() => onHide(node.id)}><EyeOff /></NodeAction>
           </div>
-        </div>
+        </div>}
       </div>
         return node.kind === "class" && revealType ? <ContextMenu key={node.id}>
           <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
@@ -303,8 +311,54 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       <NodeAction label="Zoom out" onClick={() => zoom(1 / 1.25)}><Minus /></NodeAction>
       <NodeAction label="Zoom in" onClick={() => zoom(1.25)}><Plus /></NodeAction>
     </div>
-  </div>
+  </div></Tooltip.Provider>
 })
+
+function iriFragment(iri: string): string {
+  const parts = iri.split(/[#/:]/)
+  return parts[parts.length - 1] || iri
+}
+
+function DefinitionTooltip({
+  heading,
+  definition,
+  meta,
+  side = "bottom",
+  children,
+}: {
+  heading: string
+  definition?: string
+  meta?: string
+  side?: "top" | "right" | "bottom" | "left"
+  children: React.ReactElement
+}) {
+  if (!definition && !meta) return children
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side={side}
+          sideOffset={7}
+          collisionPadding={12}
+          className="pointer-events-none z-50 max-w-[min(20rem,85vw)] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg [overflow-wrap:anywhere] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-100"
+        >
+          <div className="font-medium text-foreground">{heading}</div>
+          {definition && (
+            <p className="mt-1 max-h-[40vh] overflow-hidden whitespace-pre-wrap leading-relaxed text-muted-foreground">
+              {definition}
+            </p>
+          )}
+          {meta && (
+            <div className={cn("text-[11px] italic text-muted-foreground", definition && "mt-1.5 border-t pt-1")}>
+              {meta}
+            </div>
+          )}
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  )
+}
 
 function NodeAction({ label, onClick, disabled, children }: { label: string; onClick: React.MouseEventHandler<HTMLButtonElement>; disabled?: boolean; children: React.ReactNode }) {
   return <Button type="button" variant="ghost" size="icon" className="h-6 w-7 rounded-sm [&_svg]:h-3.5 [&_svg]:w-3.5"

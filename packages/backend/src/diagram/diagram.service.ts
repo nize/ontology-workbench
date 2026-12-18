@@ -2,6 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { diagramId } from './diagram-id.js';
 
 import {
+  compareByLanguage,
   DEFAULT_LANGUAGE,
   DiagramAttribute,
   DiagramEdge,
@@ -9,6 +10,7 @@ import {
   DiagramNode,
   DiagramNodeKind,
   DiagramResponse,
+  languageRank,
   pickByLanguage
 } from '@acme/shared';
 
@@ -24,6 +26,7 @@ const DEFAULT_MAX_INDIVIDUALS_PER_CLASS = 10;
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+const SKOS_DEFINITION = 'http://www.w3.org/2004/02/skos/core#definition';
 const FIXED_LABELS = new Map([[RDF_TYPE, 'instance of'], [SUBCLASS_OF, 'subclass of']]);
 
 // Predicates linking two resources that are bookkeeping rather than relations.
@@ -112,6 +115,19 @@ const LABEL_QUERY = `
       VALUES ?entity { {{iris}} }
       ?entity (rdfs:label|skos:prefLabel) ?label .
       FILTER(isLiteral(?label))
+    {{graphEnd}}
+  }
+`;
+
+const DEFINITION_QUERY = `
+  PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+  PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+  SELECT DISTINCT ?entity ?predicate ?definition WHERE {
+    {{graphStart}}
+      VALUES ?entity { {{iris}} }
+      VALUES ?predicate { skos:definition rdfs:comment }
+      ?entity ?predicate ?definition .
+      FILTER(isLiteral(?definition))
     {{graphEnd}}
   }
 `;
@@ -357,13 +373,18 @@ export class DiagramService {
     const boundary = await this.readNeighborhoods(missing, workspace);
     const neighborhoods = new Map([...known, ...boundary]);
     const iris = new Set<string>();
+    const definitionIris = new Set<string>(nodes.map(n => n.iri));
     for (const { fields } of neighborhoods.values()) {
       for (const member of fields ?? []) {
         iris.add(member.property);
+        definitionIris.add(member.property);
         if (member.valueIri) iris.add(member.valueIri);
       }
     }
-    const labels = await this.fetchLabels([...iris], workspace, lang);
+    const [labels, definitions] = await Promise.all([
+      this.fetchLabels([...iris], workspace, lang),
+      this.fetchDefinitions([...definitionIris], workspace, lang)
+    ]);
     return nodes.map((node) => {
       const { fields, info, edges } = neighborhoods.get(node.iri)!;
       const direct = new Set<string>(), inherited = new Set<string>();
@@ -375,13 +396,20 @@ export class DiagramService {
         else direct.add(id);
       }
       const neighbors = { direct: [...direct], inherited: [...inherited].filter(id => !direct.has(id)) };
-      if (!fields || !info) return { ...node, neighbors };
-      const attributes = fields.map(({ valueIri, ...field }): DiagramAttribute => ({
-        ...field, label: labels.get(field.property) ?? this.iriFragment(field.property),
-        value: valueIri ? labels.get(valueIri) ?? this.iriFragment(valueIri) : field.value
-      }));
+      const definition = definitions.get(node.iri);
+      const withDefinition = definition ? { ...node, definition } : node;
+      if (!fields || !info) return { ...withDefinition, neighbors };
+      const attributes = fields.map(({ valueIri, ...field }): DiagramAttribute => {
+        const attrDef = definitions.get(field.property);
+        return {
+          ...field,
+          label: labels.get(field.property) ?? this.iriFragment(field.property),
+          value: valueIri ? labels.get(valueIri) ?? this.iriFragment(valueIri) : field.value,
+          ...(attrDef ? { definition: attrDef } : {})
+        };
+      });
       return {
-        ...node, neighbors, ...(attributes.length ? { attributes } : {}),
+        ...withDefinition, neighbors, ...(attributes.length ? { attributes } : {}),
         ...(info.superclasses.length ? { superclasses: info.superclasses } : {}),
         ...(info.enumeration ? { enumeration: true } : {}),
         ...(info.classifier ? { classifier: true } : {})
@@ -652,6 +680,28 @@ export class DiagramService {
       if (best) labels.set(iri, best.value);
     }
     return labels;
+  }
+
+  private async fetchDefinitions(iris: string[], workspace: string | undefined, lang: string): Promise<Map<string, string>> {
+    const definitions = new Map<string, string>();
+    const rows = await this.selectFor(DEFINITION_QUERY, [...new Set(iris)], workspace);
+    const grouped = new Map<string, Array<{ predicate: string; value: string; language?: string }>>();
+    for (const { entity, predicate, definition } of rows) {
+      if (definition?.type !== 'literal' || !definition.value.trim()) continue;
+      const group = grouped.get(entity.value) ?? [];
+      group.push({ predicate: predicate?.value ?? '', value: definition.value.trim(), language: definition.language });
+      grouped.set(entity.value, group);
+    }
+    const compare = compareByLanguage(lang);
+    for (const [iri, candidates] of grouped) {
+      candidates.sort((a, b) =>
+        languageRank(a.language, lang) - languageRank(b.language, lang)
+        || Number(a.predicate !== SKOS_DEFINITION) - Number(b.predicate !== SKOS_DEFINITION)
+        || compare(a, b)
+      );
+      if (candidates[0]) definitions.set(iri, candidates[0].value);
+    }
+    return definitions;
   }
 
   private iriFragment(iri: string): string {

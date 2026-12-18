@@ -48,15 +48,15 @@ Every endpoint that returns labels or definitions (`/entities`, `/types/tree`, `
 
   With filters or `facets=true`, an empty `q` browses all matching entities sorted by label; without them it returns no hits.
 
-### Diagram storage
+### Application state storage
 
-Named diagrams for all ontologies use one separate writable workbench repository. Configure it using `WORKBENCH_GRAPHDB_ENDPOINT` and optionally `WORKBENCH_GRAPHDB_AUTH_BASIC`. The older `DIAGRAMS_GRAPHDB_*` settings remain valid. The fallback endpoint appends `-diagrams` to the original `GRAPHDB_ENDPOINT`. The ontology reader only needs read access. Diagram names are scoped to the selected ontology and workspace.
+All persisted workbench state — named diagrams for every ontology and shared application settings (such as excluded side-panel annotations) — uses one common writable application repository. Configure it using `WORKBENCH_GRAPHDB_ENDPOINT` and optionally `WORKBENCH_GRAPHDB_AUTH_BASIC`. When omitted, it defaults to the sibling `workbench` repository on the same GraphDB server as `GRAPHDB_ENDPOINT`. The older `DIAGRAMS_GRAPHDB_*` settings remain valid aliases for existing deployments. The ontology reader only needs read access. Diagram names are scoped to the selected ontology and workspace inside that single shared repository.
 
-The Fuseki driver uses a separate dataset with the same suffix, configurable using
-`DIAGRAMS_FUSEKI_ENDPOINT` and `DIAGRAMS_FUSEKI_AUTH_BASIC`. The embedded Oxigraph
-driver saves diagrams in a separate in-memory store for the lifetime of the backend
-process. Setting `DIAGRAMS_GRAPHDB_ENDPOINT` also enables persistent GraphDB diagram
-storage when using an embedded ontology.
+The Fuseki driver defaults to a sibling `workbench` dataset, configurable using
+`WORKBENCH_FUSEKI_ENDPOINT` / `WORKBENCH_FUSEKI_AUTH_BASIC` (or legacy `DIAGRAMS_FUSEKI_*`). The embedded Oxigraph
+driver stores application state in a separate in-memory store for the lifetime of the backend
+process. Setting `WORKBENCH_GRAPHDB_ENDPOINT` (or `DIAGRAMS_GRAPHDB_ENDPOINT`) also enables persistent GraphDB
+application state when using an embedded ontology.
 
 ### Module responsibilities
 

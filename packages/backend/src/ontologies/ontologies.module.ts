@@ -47,6 +47,6 @@ function ontologyReader(): GraphStore {
 })
 export class OntologiesModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(SelectOntology).exclude('ontologies', 'healthz').forRoutes({ path: '{*path}', method: RequestMethod.ALL });
+    consumer.apply(SelectOntology).exclude('ontologies', 'healthz', 'settings').forRoutes({ path: '{*path}', method: RequestMethod.ALL });
   }
 }

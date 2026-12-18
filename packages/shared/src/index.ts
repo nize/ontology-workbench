@@ -106,6 +106,8 @@ export interface DiagramAttribute {
   property: string;
   label: string;
   value?: string;
+  /** Preferred-language definition (skos:definition / rdfs:comment) of the attribute property. */
+  definition?: string;
   /** Named target, if the attribute can also be represented by an edge. */
   targetIri?: string;
   kind: DiagramRestrictionKind | 'domainRange';
@@ -125,6 +127,8 @@ export interface DiagramNode {
   id: string;
   iri: string;
   label: string;
+  /** Preferred-language definition (skos:definition / rdfs:comment) of this entity. */
+  definition?: string;
   isCenter: boolean;
   kind: DiagramNodeKind;
   /** Direct named parents, including those outside the requested neighborhood. */
@@ -200,4 +204,16 @@ export interface OntologyCatalogResponse {
   legacyOntologyId?: string;
   defaultId: string;
   ontologies: { id: string; label: string }[];
+}
+
+/** Shared application settings persisted in the common workbench repository. */
+export interface WorkbenchSettings {
+  /** Annotation predicate IRIs hidden from the entity details side panel. */
+  excludedAnnotations: string[];
+}
+
+/** Annotation property available in the active ontology. */
+export interface AnnotationPropertyOption {
+  iri: string;
+  label?: string;
 }
