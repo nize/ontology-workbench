@@ -7,7 +7,7 @@ import type { SavedDiagram } from "@acme/shared"
 import { RevealType } from "./hierarchy-navigation"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu"
 import { Button } from "@/components/ui/button"
-import { cardsAt, extendLayout, layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point, type Positions } from "@/lib/diagram-layout"
+import { cardsAt, extendLayout, layoutDiagram, routeDiagramEdges, type LayoutPreferences, type Point, type Positions, type Size } from "@/lib/diagram-layout"
 import { LABEL_LINE_HEIGHT } from "@/lib/diagram-routing"
 import { INITIAL_NODE_LIMIT, type CanvasNode, type CanvasEdge, type ViewOptions } from "@/lib/diagram-presentation"
 import { cn } from "@/lib/utils"
@@ -35,12 +35,18 @@ interface Props {
 
 const initialCamera = { x: 0, y: 0, zoom: 1 }
 
-function fitCamera(cards: (CanvasNode & Point)[], container: HTMLDivElement, frameFocus = false): Camera {
+/** All cards, and the areas that they and the links cover. Lines and labels can reach beyond the outermost cards. */
+function draw(nodes: CanvasNode[], edges: CanvasEdge[], positions: Positions, preferences: LayoutPreferences) {
+  const cards = cardsAt(nodes, edges, positions), routes = routeDiagramEdges(cards, edges, preferences)
+  return { cards, areas: [...cards, ...Object.values(routes).map(r => r.area)] }
+}
+
+function fitCamera({ cards, areas }: ReturnType<typeof draw>, container: HTMLDivElement, frameFocus = false): Camera {
   if (!cards.length) return initialCamera
-  const left = Math.min(...cards.map(c => c.x))
-  const top = Math.min(...cards.map(c => c.y))
-  const right = Math.max(...cards.map(c => c.x + c.width))
-  const bottom = Math.max(...cards.map(c => c.y + c.height))
+  const left = Math.min(...areas.map(a => a.x))
+  const top = Math.min(...areas.map(a => a.y))
+  const right = Math.max(...areas.map(a => a.x + a.width))
+  const bottom = Math.max(...areas.map(a => a.y + a.height))
   const zoom = Math.max(0.05, Math.min(1.1, (container.clientWidth - 44) / (right - left),
     (container.clientHeight - 80) / (bottom - top)))
   const focus = frameFocus && cards.find(c => c.isCenter)
@@ -73,7 +79,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
   const [revision, rerun] = React.useReducer(n => n + 1, 0)
   const [error, setError] = React.useState(false)
   const [arranging, setArranging] = React.useState(false)
-  const last = React.useRef<{ nodes: CanvasNode[]; options: ViewOptions; preferences: string; revision: number } | null>(null)
+  const last = React.useRef<{ nodes: CanvasNode[]; edges: CanvasEdge[]; options: ViewOptions; preferences: string; revision: number } | null>(null)
   // Whether cards have been placed by hand, now or before the diagram was saved.
   const arranged = React.useRef(!!saved)
   const gesture = React.useRef<{ pointer: number; id?: string; start: Point; initial: Point; moved: boolean } | null>(null)
@@ -102,20 +108,24 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
     layout.then(changes => {
       const container = surface.current
       if (!active || !container) return
-      last.current = { nodes, options, preferences: key, revision }
+      last.current = { nodes, edges, options, preferences: key, revision }
+      const former = draw(previous?.nodes ?? [], previous?.edges ?? [], latest.current, preferences)
       if (Object.keys(changes).length) moveNodes({ ...latest.current, ...changes })
-      const cards = cardsAt(nodes, edges, latest.current)
+      const current = draw(nodes, edges, latest.current, preferences)
       if (full) {
         arranged.current = false
         autoFit.current = true
-        setCamera(fitCamera(cards, container, true))
+        setCamera(fitCamera(current, container, true))
       } else if (!previous) {
-        if (!saved?.viewport) setCamera(fitCamera(cards, container, true))
+        if (!saved?.viewport) setCamera(fitCamera(current, container, true))
       } else {
-        // Bring new cards into view. Keep a viewport that already shows them.
-        setCamera(view => cards.some(c => !before.has(c.id) && (view.x + c.x * view.zoom < 0 || view.y + c.y * view.zoom < 0 ||
-          view.x + (c.x + c.width) * view.zoom > container.clientWidth || view.y + (c.y + c.height) * view.zoom > container.clientHeight))
-          ? fitCamera(cards, container) : view)
+        // Bring new cards into view, and everything else if it was before. Keep a viewport that already shows them.
+        setCamera(view => {
+          const isOutside = ({ x, y, width, height }: Point & Size) => view.x + x * view.zoom < 0 || view.y + y * view.zoom < 0 ||
+            view.x + (x + width) * view.zoom > container.clientWidth || view.y + (y + height) * view.zoom > container.clientHeight
+          const needed = former.areas.some(isOutside) ? current.cards.filter(c => !before.has(c.id)) : current.areas
+          return needed.some(isOutside) ? fitCamera(current, container) : view
+        })
       }
     }).catch(cause => {
       if (active) { console.error("Diagram layout failed", cause); setError(true) }
@@ -136,11 +146,11 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       if (target.clientWidth === width && target.clientHeight === height) return
       width = target.clientWidth
       height = target.clientHeight
-      if (autoFit.current && width && height) setCamera(fitCamera(cardsAt(nodes, edges, latest.current), target))
+      if (autoFit.current && width && height) setCamera(fitCamera(draw(nodes, edges, latest.current, preferences), target))
     })
     observer.observe(target)
     return () => observer.disconnect()
-  }, [nodes, edges])
+  }, [nodes, edges, preferences])
 
   React.useEffect(() => {
     const target = surface.current
@@ -288,7 +298,7 @@ export const DiagramCanvas = React.forwardRef<CanvasHandle, Props>(function Diag
       <NodeAction label="Arrange diagram" onClick={rerun}><Workflow /></NodeAction>
       <NodeAction label="Fit diagram" onClick={() => {
         autoFit.current = true
-        if (surface.current) setCamera(fitCamera(boxes, surface.current))
+        if (surface.current) setCamera(fitCamera(draw(nodes, edges, positions, preferences), surface.current))
       }}><Maximize /></NodeAction>
       <NodeAction label="Zoom out" onClick={() => zoom(1 / 1.25)}><Minus /></NodeAction>
       <NodeAction label="Zoom in" onClick={() => zoom(1.25)}><Plus /></NodeAction>

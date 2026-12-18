@@ -1,4 +1,5 @@
 import type { LayoutBox, LayoutEdge, LayoutNode, Point, Size } from './diagram-layout'
+import { labelWidth } from './diagram-routing'
 import { directionBonus, type LayoutPreferences } from './relationship-preferences'
 
 /**
@@ -10,7 +11,19 @@ const gapX = 30, gapY = 26
 /** Distance at which a line is still behind a card. */
 const margin = 12
 /** Space between two cards above each other: an arrow tip on either side, and a row for every label line. */
-const tips = 32, row = 18
+export const tips = 32
+const row = 18
+/** Additional space for every multiplicity, with cards beside or above each other. */
+const count = { width: 36, height: 24 }
+/** How much of its space a label can do without. */
+const slack = 18
+
+/** The space for the texts on a link, between two cards beside or above each other. */
+export function labelSpace(edge: LayoutEdge): Size {
+  const width = Math.max(labelWidth(edge, edge.label), labelWidth(edge, edge.inverse?.label)), height = (edge.labelLines?.length ?? 1) * row
+  const counts = Number(!!edge.cardinalityLabel) + Number(!!edge.sourceCardinalityLabel)
+  return { width: Math.min(260, width + 32) + counts * count.width, height: height + counts * count.height }
+}
 
 interface Link {
   a: number
@@ -50,13 +63,11 @@ export function createArrangement(nodes: readonly LayoutNode[], edges: readonly 
     if (source === undefined || target === undefined) continue
     if (source === target) { loops.set(source, (loops.get(source) ?? 0) + 1); continue }
     const a = Math.min(source, target), b = Math.max(source, target), key = `${a}/${b}`
-    const lines = edge.labelLines ?? [edge.label ?? '', edge.inverse?.label ?? ''].sort((p, q) => q.length - p.length).slice(0, 1)
-    const room = Math.min(210, Math.max(...lines.map(l => l.length)) * 5.4 + 40)
-    const known = links.get(key)
-    const link: Link = known ?? { a, b, weight: 0.65, room, rise: tips, up: 0, down: 0, left: 0, right: 0 }
+    const link: Link = links.get(key) ?? { a, b, weight: 0.65, room: 0, rise: tips, up: 0, down: 0, left: 0, right: 0 }
+    const { width, height } = labelSpace(edge)
     link.weight += 0.35
-    link.room = Math.max(link.room, room)
-    link.rise += lines.length * row
+    link.room = Math.max(link.room, width)
+    link.rise += height
     const bonus = directionBonus(edge, preferences)
     for (const d of ['up', 'down', 'left', 'right'] as const) {
       const seen = source === a ? d : ({ up: 'down', down: 'up', left: 'right', right: 'left' } as const)[d]
@@ -350,12 +361,27 @@ function pauses() {
   }
 }
 
+/** The space between two cards beside and above each other, negative where they overlap. */
+const between = (a: LayoutBox, b: LayoutBox) =>
+  ({ x: Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width), y: Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height) })
+
 /**
- * Push cards apart along the shorter way until there is some space between them. Given grown cards, those stay
- * and only the cards in their way move.
+ * Push cards apart along the shorter way until there is some space between them. Given grown cards and all former
+ * outlines, only cards in the way move. Linked cards then also keep the space that their label had between them.
  */
-export function separate({ boxes, parts, placed }: Arrangement, space: number, grown?: ReadonlySet<number>) {
-  const affected = new Set(grown)
+export function separate({ boxes, parts, placed, own }: Arrangement, space: number, grown?: ReadonlySet<number>, former?: ReadonlyMap<string, LayoutBox>) {
+  const affected = new Set(grown), before = boxes.map(b => former?.get(b.id) ?? { ...b })
+  // A single grown card stays in place. Several give way as well, or others could be stuck between them.
+  const still = grown?.size === 1 ? [...grown][0] : undefined
+  const needed = (p: number, q: number): Point => {
+    const link = grown && own[p].find(l => l.a === q || l.b === q)
+    if (!link) return { x: space, y: space }
+    // Beside or above each other, wherever the label used to fit. If it never did, where less was missing.
+    const had = between(before[p], before[q]), x = had.x > 0 ? link.room - had.x : Infinity, y = had.y > 0 ? link.rise - had.y : Infinity
+    return { x: x <= Math.max(slack, y) ? Math.max(space, Math.min(link.room, had.x)) : Infinity,
+      y: y <= Math.max(slack, x) ? Math.max(space, Math.min(link.rise, had.y)) : Infinity }
+  }
+  const fits = (missing: number, need: number) => missing <= Math.min(slack, need - space) + 0.5
   for (let round = 0; round < 120; round++) {
     let moved = false
     for (let i = 0; i < parts.length; i++) for (let k = 0; k < i; k++) {
@@ -363,13 +389,12 @@ export function separate({ boxes, parts, placed }: Arrangement, space: number, g
       for (const p of parts[i]) for (const q of parts[k]) {
         const a = boxes[p], b = boxes[q]
         if (grown && (a.soft || b.soft)) continue
-        const x = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + space
-        const y = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + space
-        if (x <= 0.5 || y <= 0.5) continue
+        const gap = between(a, b), need = needed(p, q), x = need.x - gap.x, y = need.y - gap.y
+        if (fits(x, need.x) || fits(y, need.y)) continue
         moved = true
         affected.add(i).add(k)
         const dx = x < y ? centerX(a) >= centerX(b) ? x : -x : 0, dy = x < y ? 0 : centerY(a) >= centerY(b) ? y : -y
-        const share = grown?.has(i) === grown?.has(k) ? 0.5 : grown?.has(i) ? 0 : 1
+        const share = i === still ? 0 : k === still ? 1 : 0.5
         for (const o of parts[i]) { boxes[o].x += dx * share; boxes[o].y += dy * share }
         for (const o of parts[k]) { boxes[o].x -= dx * (1 - share); boxes[o].y -= dy * (1 - share) }
       }

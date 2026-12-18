@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { cardsAt, extendLayout, layoutDiagram, routeDiagramEdges, type LayoutBox, type LayoutEdge, type LayoutNode, type Point, type Positions } from '../lib/diagram-layout'
+import type { RoutedEdge } from '../lib/diagram-routing'
 import { directionBonus, parsePreferences, partDirection, relationshipDirection } from '../lib/relationship-preferences'
 
 const node = (id: string): LayoutNode => ({ id, width: 120, height: 56 })
 const edge = (source: string, target: string, property: string): LayoutEdge => ({ id: `${source}/${property}/${target}`, source, target, property })
 const subclass = 'http://www.w3.org/2000/01/rdf-schema#subClassOf'
 const isA = (child: string, parent: string): LayoutEdge => ({ ...edge(child, parent, subclass), kind: 'subClassOf', label: 'subclass of' })
+const named = (source: string, target: string, label: string): LayoutEdge => ({ ...edge(source, target, `urn:${label}`), label })
 const center = (b: LayoutBox) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 })
 const overlap = (boxes: LayoutBox[]) => boxes.some((a, i) => boxes.some((b, k) => k < i &&
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height))
@@ -22,6 +24,11 @@ function trace(path: string) {
 }
 const crosses = (path: string, box: LayoutBox) =>
   trace(path).some(p => p.x > box.x + 1 && p.x < box.x + box.width - 1 && p.y > box.y + 1 && p.y < box.y + box.height - 1)
+/** Everything written on a link, as large as it is drawn. */
+const texts = (e: LayoutEdge, { text, label, cardinality, sourceCardinality }: RoutedEdge): LayoutBox[] =>
+  ([[label, text], [cardinality, e.cardinalityLabel], [sourceCardinality, e.sourceCardinalityLabel]] as const).flatMap(([at, written], i) =>
+    at && written ? [{ id: `${e.id} ${i}`, x: at.x - written.length * 2.5, y: at.y - 6, width: written.length * 5, height: 12 }] : [])
+const isOnLine = (path: string, text: LayoutBox) => trace(path).some(p => Math.hypot(p.x - center(text).x, p.y - center(text).y) < 8)
 /** Whether two paths cross each other. */
 function meet(first: string, second: string) {
   const a = trace(first), b = trace(second)
@@ -64,6 +71,23 @@ describe('placement', () => {
     expect(positions.peer.x + 120).toBeLessThan(positions.focus.x)
     const routes = routeDiagramEdges(cardsAt(nodes, edges, positions), edges)
     expect(Math.abs(routes[edges[0].id].label.y - routes[edges[1].id].label.y)).toBeGreaterThan(14)
+  })
+
+  it('reserves space for the multiplicity at either end of a link', async () => {
+    const link = { ...named('a', 'b', 'is assigned to'), sourceCardinalityLabel: '[1]' }, both = { ...link, cardinalityLabel: '[0..*]' }
+    // Beside and below each other, also in a one-step view.
+    for (const direction of ['right', 'down'] as const) for (const isCenter of [false, true]) {
+      const nodes = [{ ...node('a'), isCenter }, node('b')], gaps: number[] = []
+      for (const e of [{ ...link, sourceCardinalityLabel: undefined }, link, both]) {
+        const boxes = cardsAt(nodes, [e], await layoutDiagram(nodes, [e], { [e.property!]: direction })), [a, b] = boxes
+        const { [e.id]: route } = routeDiagramEdges(boxes, [e]), written = texts(e, route)
+        expect(overlap([...boxes, ...written])).toBe(false)
+        expect(written.every(text => isOnLine(route.path, text))).toBe(true)
+        gaps.push(direction === 'right' ? b.x - a.x - a.width : b.y - a.y - a.height)
+      }
+      expect(gaps[1]).toBeGreaterThan(gaps[0])
+      expect(gaps[2]).toBeGreaterThan(gaps[1])
+    }
   })
 
   it('places superclasses above subclasses, wholes above parts, and others left to right or top to bottom', async () => {
@@ -177,6 +201,29 @@ describe('changes to an arranged diagram', () => {
     expect(changes.b.x).toBeGreaterThan(160)
   })
 
+  it('keeps the space for labels beside a grown card, as far as they had it', async () => {
+    const cards = ['top', 'middle', 'bottom', 'left', 'right'].map(node)
+    const links = [isA('middle', 'top'), isA('bottom', 'middle'), named('left', 'middle', 'is moored at'), named('middle', 'right', 'is declared to the office of')]
+    // The link to the right has never had enough space for its label.
+    const before = { top: { x: 0, y: 0 }, middle: { x: 0, y: 110 }, bottom: { x: 0, y: 220 }, left: { x: -240, y: 110 }, right: { x: 190, y: 110 } }
+    const grow = async (sizes: Record<string, Partial<LayoutNode>>) => {
+      const all = cards.map(n => ({ ...n, ...sizes[n.id] })), changes = await extendLayout(all, links, {}, before, cards)
+      const boxes = cardsAt(all, links, { ...before, ...changes }), routes = routeDiagramEdges(boxes, links)
+      return { changes, hidden: overlap(boxes) || overlap([...boxes, ...links.slice(0, 3).flatMap(e => texts(e, routes[e.id]))]) }
+    }
+    const unfolded = await grow({ top: { width: 170, height: 250 } })
+    expect(unfolded.hidden).toBe(false)
+    expect(unfolded.changes.top).toEqual({ x: -25, y: 0 })
+    expect(Object.keys(unfolded.changes).sort()).toEqual(['bottom', 'middle', 'top'])
+    // Cards beside each other stay so, and nothing moves as long as the labels fit.
+    const wider = await grow({ middle: { width: 300 } })
+    expect(wider.hidden).toBe(false)
+    expect(Object.values(wider.changes).map(p => p.y)).toEqual([110, 110, 110])
+    expect(await grow({ middle: { width: 150, height: 64 } })).toEqual({ changes: { middle: { x: -15, y: 110 } }, hidden: false })
+    // A small card does not get stuck between others that grow at the same time.
+    expect((await grow({ top: { height: 161 }, left: { width: 200 }, right: { width: 200 }, bottom: { width: 160, height: 140 } })).hidden).toBe(false)
+  })
+
   it('returns a card to its previous place unless that has been taken', async () => {
     const shown = nodes.slice(0, 2)
     expect(await extendLayout(nodes, edges, {}, current, shown)).toEqual({})
@@ -210,6 +257,48 @@ describe('edge routing', () => {
     const area = (at: { x: number; y: number }, width: number, height: number, id = '') => ({ id, x: at.x - width / 2, y: at.y - height / 2, width, height })
     const labels = [area(routes.via.label, Math.max(...labelLines.map(l => l.length)) * 5.5, 42), area(routes[direct.id].label, 72, 14)]
     expect(overlap([...boxes, ...labels])).toBe(false)
+  })
+
+  it('finds a place for every label when links are close to each other', () => {
+    const free = (boxes: LayoutBox[], edges: LayoutEdge[]) => {
+      const routes = routeDiagramEdges(boxes, edges), written = edges.flatMap(e => texts(e, routes[e.id]))
+      return { cards: !boxes.some(box => written.some(text => overlap([box, text]))), all: !overlap([...boxes, ...written]) }
+    }
+    const at = (id: string, x: number, y: number) => ({ ...node(id), x, y })
+    // Both links cross in the middle of four cards.
+    const square = [at('a', 0, 0), at('b', 180, 0), at('c', 0, 110), at('d', 180, 110)]
+    expect(free(square, [named('a', 'd', 'is moored at'), named('b', 'c', 'depends on')]).all).toBe(true)
+    expect(free(square, ['applies to', 'is part of'].flatMap(label => [named('a', 'd', label), named('b', 'c', label)])).all).toBe(true)
+    // Names stay on one line, however long they are.
+    const columns = [at('a', 0, 0), at('b', 0, 160), at('c', 190, 0), at('d', 190, 160)]
+    expect(free(columns, [named('a', 'b', 'is the last port of call before arrival at'), named('c', 'd', 'has an agreement on storage space with')]).all).toBe(true)
+    // The least space below a tall card is enough for a name between two multiplicities. With even less, these still stand at their own ends.
+    const counted = { ...named('a', 'b', 'uses'), cardinalityLabel: '[0..*]', sourceCardinalityLabel: '[1]' }
+    for (const gap of [50, 44]) {
+      const near = [at('a', 0, 0), at('b', 8, 56 + gap)], { [counted.id]: route } = routeDiagramEdges(near, [counted])
+      expect(free(near, [counted]).all).toBe(true)
+      expect(texts(counted, route).every(text => isOnLine(route.path, text))).toBe(gap === 50)
+      expect(route.cardinality!.y).toBeGreaterThan(route.sourceCardinality!.y)
+    }
+    // With too little space, labels rather cover each other than disappear under a card.
+    const close = [at('a', 0, 0), at('b', 0, 76)], links = ['is moored at', 'is loaded at', 'is assigned to'].map(label => named('a', 'b', label))
+    expect(free(close, links)).toEqual({ cards: true, all: false })
+    expect(free([at('a', 0, 0), at('b', 8, 69)], [counted])).toEqual({ cards: true, all: false })
+  })
+
+  it('reports the area that a line and everything written on it cover', () => {
+    const loop = { ...named('a', 'a', 'is the next port of call after'), cardinalityLabel: '[0..1]' }
+    const link = { ...named('a', 'c', 'is declared to the office of'), cardinalityLabel: '[1]', sourceCardinalityLabel: '[0..*]' }
+    const boxes = [source, { ...node('c'), x: 0, y: 200 }], routes = routeDiagramEdges(boxes, [loop, link])
+    for (const e of [loop, link]) {
+      const { path, area } = routes[e.id], written = texts(e, routes[e.id])
+      const xs = [...trace(path).map(p => p.x), ...written.flatMap(t => [t.x, t.x + t.width])], ys = [...trace(path).map(p => p.y), ...written.flatMap(t => [t.y, t.y + t.height])]
+      // A little more is reserved for a text than it covers.
+      for (const [covered, reserved] of [[Math.min(...xs), area.x], [Math.min(...ys), area.y]]) expect([covered - reserved >= 0, covered - reserved < 16]).toEqual([true, true])
+      for (const [covered, reserved] of [[Math.max(...xs), area.x + area.width], [Math.max(...ys), area.y + area.height]]) expect([reserved - covered >= 0, reserved - covered < 16]).toEqual([true, true])
+    }
+    // The name is wider than the cards.
+    expect(routes[link.id].area.x).toBeLessThan(-5)
   })
 
   it('recomputes a clear path when any node is dragged across the route', () => {

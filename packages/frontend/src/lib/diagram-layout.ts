@@ -1,4 +1,4 @@
-import { createArrangement, place, randomNumbers, refine, rework, separate, totalPrice, type Arrangement, type Stack } from './diagram-arrangement'
+import { createArrangement, labelSpace, place, randomNumbers, refine, rework, separate, tips, totalPrice, type Arrangement, type Stack } from './diagram-arrangement'
 import { relationshipDirection, type LayoutDirection, type LayoutPreferences } from './relationship-preferences'
 
 export type { LayoutPreferences } from './relationship-preferences'
@@ -82,6 +82,7 @@ function columns(row: readonly LayoutNode[], side: 'up' | 'down', offset: number
 function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences) {
   const sideOf = new Map<string, LayoutDirection>()
   const levels = new Map([[focus.id, 0]])
+  const gap = { left: 90, right: 90, up: 72, down: 72 }
   const vertical = (side: LayoutDirection) => side === 'up' || side === 'down'
   for (const edge of edges) {
     if (edge.source === edge.target || edge.labelLines) return
@@ -91,13 +92,15 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
     if (!sideOf.has(id) || vertical(side) || (edge.property && preferences[edge.property] && !levels.has(id))) {
       sideOf.set(id, side)
     }
-    if (vertical(side)) levels.set(id, side === 'up' ? -1 : 1)
+    if (vertical(side)) {
+      levels.set(id, side === 'up' ? -1 : 1)
+      gap[side] = Math.max(gap[side], tips + labelSpace(edge).height)
+    }
   }
 
   // A promoted inherited declaration can attach to the visible parent.
   // Sort that parent's neighbors towards its end of the column.
   const order = new Map<string, number>()
-  const gap = { left: 90, right: 90 }
   for (const edge of edges) {
     if (levels.has(edge.source) && levels.has(edge.target)) {
       if (edge.source !== focus.id && edge.target !== focus.id) return
@@ -113,7 +116,7 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
     if (side !== 'left' && side !== 'right') return
     sideOf.set(id, side)
     order.set(id, level)
-    gap[side] = Math.max(gap[side], (edge.label?.length ?? 0) * 5.3 + (edge.cardinalityLabel || edge.sourceCardinalityLabel ? 70 : 46))
+    gap[side] = Math.max(gap[side], labelSpace(edge).width)
   }
   if (nodes.some(n => n !== focus && !sideOf.has(n.id))) return
 
@@ -140,7 +143,7 @@ function focusLayout(focus: LayoutNode, nodes: readonly LayoutNode[], edges: rea
     const row = members(side)
     if (!row.length) continue
     const width = row.reduce((sum, n) => sum + n.width, 0) + (row.length - 1) * 28
-    const offset = row.length === 1 ? focus.height / 2 + 72 : Math.max(focus.height / 2 + 82, extent + 32)
+    const near = focus.height / 2 + gap[side], offset = row.length === 1 ? near : Math.max(near + 10, extent + 32)
     // Wide sibling rows form two columns on the same side of the focus.
     if (width > 550 && row.length >= 4) {
       Object.assign(result, columns(row, side, offset))
@@ -319,7 +322,7 @@ async function arrange(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[
 
 /**
  * Fit new and changed cards into an arrangement that may have been made by hand. All others stay where they are,
- * unless a card that has grown would cover them. Returns the positions to add or change.
+ * unless a card that has grown would cover them or a label beside it. Returns the positions to add or change.
  */
 export async function extendLayout(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], preferences: LayoutPreferences,
   positions: Readonly<Positions>, previous: readonly LayoutNode[] = [], canvas: Size = defaultCanvas): Promise<Positions> {
@@ -356,7 +359,10 @@ export async function extendLayout(nodes: readonly LayoutNode[], edges: readonly
   const group = cards.filter(n => !stacked.has(n.id))
   const arrangement = createArrangement(group, links, preferences, usable(canvas), Object.fromEntries(present), stacks)
   const indexes = (accept: (id: string) => boolean) => group.flatMap((n, i) => accept(n.id) ? [i] : [])
-  if (grown.size) separate(arrangement, 12, new Set(indexes(id => grown.has(id))))
+  if (grown.size) {
+    const former = new Map(cardsAt(previous, edges, positions).map(b => [b.id, b]))
+    separate(arrangement, 12, new Set(indexes(id => grown.has(id))), former)
+  }
   const waiting = indexes(id => !present.has(id))
   place(arrangement, waiting)
   await refine(arrangement, waiting, 2)

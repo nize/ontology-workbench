@@ -1,4 +1,4 @@
-import type { LayoutBox, LayoutEdge, Point } from './diagram-layout'
+import type { LayoutBox, LayoutEdge, Point, Size } from './diagram-layout'
 import { relationshipDirection, type LayoutPreferences } from './relationship-preferences'
 
 type Side = 'north' | 'east' | 'south' | 'west'
@@ -7,9 +7,17 @@ type Card = Rect & { id: string }
 type Port = { box: LayoutBox; side: Side; slope: number; order: number; index: number; count: number }
 /** A start point, then two control points and an end point for every Bézier piece. */
 type Curve = Point[]
-/** The path runs in reading direction: `text` names the link from the path's start to its end. */
-export interface RoutedEdge { path: string; text: string; reversed: boolean; label: Point; cardinality?: Point; sourceCardinality?: Point }
+/**
+ * The path runs in reading direction: `text` names the link from the path's start to its end.
+ * The area covers the line and everything written on it.
+ */
+export interface RoutedEdge {
+  path: string; text: string; reversed: boolean; label: Point; cardinality?: Point; sourceCardinality?: Point; area: Point & Size
+}
 export const LABEL_LINE_HEIGHT = 14
+/** The space that a label takes up on its line. Names stay on one line, however long they are. */
+export const labelWidth = ({ labelLines }: LayoutEdge, text = '') =>
+  labelLines ? Math.max(...labelLines.map(l => l.length)) * 6 + 12 : text.length * 5.4 + 8
 
 const clearance = 8
 const stub = 16
@@ -20,6 +28,9 @@ const step = (p: Point, towards: Point, length: number) => ({ x: p.x + towards.x
 const outline = (b: LayoutBox, margin = 0): Card =>
   ({ id: b.id, left: b.x - margin, top: b.y - margin, right: b.x + b.width + margin, bottom: b.y + b.height + margin })
 const overlaps = (a: Rect, b: Rect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+/** How much of the first rectangle the second one covers. */
+const coverage = (a: Rect, b: Rect) => overlaps(a, b) ? (Math.min(a.right, b.right) - Math.max(a.left, b.left))
+  * (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) / (a.right - a.left) / (a.bottom - a.top) : 0
 function boundsOf(points: readonly Point[], margin = 0): Rect {
   const xs = points.map(p => p.x), ys = points.map(p => p.y)
   return { left: Math.min(...xs) - margin, right: Math.max(...xs) + margin, top: Math.min(...ys) - margin, bottom: Math.max(...ys) + margin }
@@ -261,11 +272,15 @@ function trunkCurve(hub: Port, leaf: Port, cards: readonly Card[]): Curve | unde
   return [start, start, before, before, step(before, down, turn * 0.6), step(after, out, -turn * 0.6), after, after, end, end]
 }
 
-interface Surroundings { cards: readonly Rect[]; lines: Map<string, { line: Point[]; bounds: Rect }>; labels: Map<string, Rect> }
+interface Line { line: Point[]; bounds: Rect }
+interface Surroundings { cards: readonly Rect[]; lines: ReadonlyMap<string, Line> }
+interface Spot { score: number; point: Point; rect: Rect; crossed?: number }
+/** The spots where a label can go, best first, with the area around all of them and the lines of other links in there. */
+interface Label { spots: Spot[]; area: Rect; lines: Line[] }
 
-/** Put a label where it covers no card or label and as few other lines as possible. */
-function placeLabel(key: string, id: string, line: readonly Point[], width: number, height: number, preferred: number,
-  { cards, lines, labels }: Surroundings): Point {
+/** Find spots on a line and beside it, in the given part of it. Where a card would hide a label, they cost far more than anything else. */
+function findSpots(id: string, line: readonly Point[], width: number, height: number, preferred: number, { cards, lines }: Surroundings,
+  [from, to] = [0, 1]): Label {
   const lengths = [0]
   for (let i = 1; i < line.length; i++) lengths.push(lengths[i - 1] + distance(line[i - 1], line[i]))
   const total = lengths[lengths.length - 1]
@@ -273,32 +288,79 @@ function placeLabel(key: string, id: string, line: readonly Point[], width: numb
     const length = fraction * total
     const i = Math.max(1, lengths.findIndex(l => l >= length))
     const t = (length - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1)
-    return { x: line[i - 1].x + t * (line[i].x - line[i - 1].x), y: line[i - 1].y + t * (line[i].y - line[i - 1].y) }
+    return { fraction, x: line[i - 1].x + t * (line[i].x - line[i - 1].x), y: line[i - 1].y + t * (line[i].y - line[i - 1].y) }
   }
-  const tips = [line[0], line[line.length - 1]], area = boundsOf(line, Math.max(width, height) + 5)
-  const nearCards = cards.filter(card => overlaps(area, card))
-  const nearLabels = [...labels].flatMap(([other, label]) => other !== key && overlaps(area, label) ? [label] : [])
-  const nearLines = [...lines].flatMap(([other, l]) => other !== id && overlaps(area, l.bounds) ? [l] : [])
-  let best: { score: number; point: Point; rect: Rect } | undefined
-  for (const fraction of [preferred, 0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86]) {
-    const p = at(fraction)
+  const points = [preferred, 0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86].filter(f => f >= from && f <= to).map(at)
+  const { left, right, top, bottom } = boundsOf(points, 5)
+  const area = { left: left - width, right: right + width, top: top - height, bottom: bottom + height }
+  const tips = [line[0], line[line.length - 1]], nearCards = cards.filter(card => overlaps(area, card))
+  const spots: Spot[] = []
+  for (const p of points) {
     for (const [x, y, aside] of [[0, 0, 0], [0, -1, 1], [0, 1, 1], [-1, 0, 1], [1, 0, 1]]) {
       const point = { x: p.x + x * (width / 2 + 5), y: p.y + y * (height / 2 + 5) }
-      // A label beside its line is easily taken for a neighboring line's.
-      let score = 90 * Math.abs(fraction - preferred) + 170 * aside
-      if (best && score >= best.score) continue
       const rect = { left: point.x - width / 2, right: point.x + width / 2, top: point.y - height / 2, bottom: point.y + height / 2 }
-      for (const card of nearCards) if (overlaps(rect, card)) score += 1000
-      for (const label of nearLabels) if (overlaps(rect, label)) score += 500
+      // A label beside its line is easily taken for a neighboring line's.
+      let score = 90 * Math.abs(p.fraction - preferred) + 170 * aside
+      for (const card of nearCards) {
+        const hidden = coverage(rect, card)
+        // Between close cards, the middle is better than being cut off on one side.
+        if (hidden) score += 500 + 4500 * hidden * (1 + hidden)
+      }
       for (const tip of tips) if (tip.x > rect.left - 6 && tip.x < rect.right + 6 && tip.y > rect.top - 4 && tip.y < rect.bottom + 4) score += 120
-      if (best && score >= best.score) continue
-      const core = { left: rect.left + 5, right: rect.right - 5, top: rect.top + 3, bottom: rect.bottom - 3 }
-      for (const { line, bounds } of nearLines) if (overlaps(core, bounds) && !isClear(line, [core])) score += 40
-      if (!best || score < best.score) best = { score, point, rect }
+      spots.push({ score, point, rect })
     }
   }
-  labels.set(key, best!.rect)
-  return best!.point
+  spots.sort((a, b) => a.score - b.score)
+  return { spots, area, lines: [...lines].flatMap(([other, l]) => other !== id && overlaps(area, l.bounds) ? [l] : []) }
+}
+
+/** Choose a spot for every label, so that they cover neither each other nor, where possible, other lines. */
+function placeLabels(labels: readonly Label[]): Spot[] {
+  const near = labels.map((a, i) => labels.flatMap((b, k) => k !== i && overlaps(a.area, b.area) ? [k] : []))
+  let chosen: Spot[] = []
+  const inTheWay = (i: number, { rect }: Spot) => near[i].filter(k => chosen[k] && overlaps(chosen[k].rect, rect))
+  const scoreOf = (i: number, spot: Spot) => {
+    const core = { left: spot.rect.left + 5, right: spot.rect.right - 5, top: spot.rect.top + 3, bottom: spot.rect.bottom - 3 }
+    spot.crossed ??= labels[i].lines.filter(({ line, bounds }) => overlaps(core, bounds) && !isClear(line, [core])).length
+    return spot.score + 40 * spot.crossed
+  }
+  const choose = (i: number) => {
+    let best = labels[i].spots[0], least = Infinity
+    for (const spot of labels[i].spots) {
+      if (spot.score >= least) break
+      const cost = scoreOf(i, spot) + 500 * inTheWay(i, spot).length
+      if (cost < least) { best = spot; least = cost }
+    }
+    chosen[i] = best
+  }
+  // The second time, every label knows about all others.
+  for (let pass = 0; pass < 2; pass++) labels.forEach((_, i) => choose(i))
+  // An overlap between two labels of the same group counts once.
+  const costOf = (group: ReadonlySet<number>) => [...group].reduce((sum, i) =>
+    sum + scoreOf(i, chosen[i]) + inTheWay(i, chosen[i]).reduce((cost, k) => cost + (group.has(k) ? 250 : 500), 0), 0)
+  // Labels can still block each other. Then one takes another spot, and those in its way move on.
+  labels.forEach(({ spots }, i) => {
+    const blocking = inTheWay(i, chosen[i]).length
+    if (!blocking) return
+    const former = chosen, limit = scoreOf(i, chosen[i]) + 500 * blocking
+    let best = former, most = 0
+    for (const spot of spots) {
+      if (spot.score >= limit) break
+      const moved = new Set([i])
+      chosen = [...former]
+      chosen[i] = spot
+      for (const k of moved) {
+        if (k !== i) choose(k)
+        for (const other of inTheWay(k, chosen[k])) moved.add(other)
+      }
+      const next = chosen, cost = costOf(moved)
+      chosen = former
+      const saved = costOf(moved) - cost
+      if (saved > most) { best = next; most = saved }
+    }
+    chosen = best
+  })
+  return chosen
 }
 
 const xy = (p: Point) => `${p.x},${p.y}`
@@ -350,7 +412,7 @@ export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly L
     list.sort((a, b) => a.slope - b.slope || a.order - b.order)
     list.forEach((port, i) => { port.index = i; port.count = list.length })
   }
-  const lines: Surroundings['lines'] = new Map()
+  const lines = new Map<string, Line>()
   const routes = connections.map(({ edge, source, target, trunk }) => {
     const fromHub = trunk && source.side !== 'east' && source.side !== 'west'
     const branch = trunk ? fromHub ? trunkCurve(source, target, cards) : trunkCurve(target, source, cards)?.reverse() : undefined
@@ -363,27 +425,36 @@ export function routeDiagramEdges(boxes: readonly LayoutBox[], edges: readonly L
     const beside = branch && Math.abs(portPoint(source).x - portPoint(target).x) / 2 / length
     return { edge, curve, line, reversed, text, length, middle: beside && (fromHub ? 1 - beside : beside),
       crowded: source.count > 1 && target.count > 1,
-      width: edge.labelLines ? Math.max(...edge.labelLines.map(l => l.length)) * 6 + 12 : Math.min(174, text.length * 5.4 + 8) }
+      width: labelWidth(edge, text) }
   })
   // Reserve space for tall path descriptions first, then for labels with the least room to move.
   routes.sort((a, b) => (b.edge.labelLines?.length ?? 0) - (a.edge.labelLines?.length ?? 0) || (a.length - a.width) - (b.length - b.width))
-  const surroundings: Surroundings = { cards: boxes.map(box => outline(box, 3)), lines, labels: new Map() }
-  const result: Record<string, RoutedEdge> = {}
-  // The second time, every label knows about all others.
-  for (let pass = 0; pass < 2; pass++) for (const { edge, curve, line, middle, reversed, text, crowded, length, width } of routes) {
-    const count = (text: string | undefined, end: string, at: number) => text
-      ? placeLabel(`${edge.id} ${end}`, edge.id, line, text.length * 6 + 4, LABEL_LINE_HEIGHT, at, surroundings) : undefined
+  const surroundings = { cards: boxes.map(box => outline(box, 3)), lines }, labels = new Map<string, Label>()
+  for (const { edge, line, middle, text, crowded, length, width } of routes) {
+    // Near its own end, as it would count something else at the other one.
+    const count = (end: string, text: string | undefined, at: number, half: [number, number]) => {
+      if (text) labels.set(`${edge.id} ${end}`, findSpots(edge.id, line, text.length * 6 + 4, LABEL_LINE_HEIGHT - 1, at, surroundings, half))
+    }
     const near = Math.min(0.5, 30 / Math.max(1, length))
-    const cardinality = count(edge.cardinalityLabel, 'target', 1 - near), sourceCardinality = count(edge.sourceCardinalityLabel, 'source', near)
-    const height = (edge.labelLines?.length ?? 1) * LABEL_LINE_HEIGHT + 2
+    count('target', edge.cardinalityLabel, 1 - near, [0.5, 1])
+    count('source', edge.sourceCardinalityLabel, near, [0, 0.5])
+    // Low enough to fit between two multiplicities where a tall card is close to the next one.
+    const height = (edge.labelLines?.length ?? 1) * LABEL_LINE_HEIGHT + 1
     // A tall description beside parallel links keeps the far end free for their labels.
     const preferred = middle ?? (edge.labelLines && crowded ? Math.min(0.5, (width / 2 + 12) / Math.max(1, length)) : 0.5)
-    const label = text ? placeLabel(edge.id, edge.id, line, width, height, preferred, surroundings) : line[Math.floor(line.length / 2)]
+    if (text) labels.set(edge.id, findSpots(edge.id, line, width, height, preferred, surroundings))
+  }
+  const chosen = placeLabels([...labels.values()]), spots = new Map([...labels.keys()].map((key, i) => [key, chosen[i]]))
+  return Object.fromEntries(routes.map(({ edge, curve, line, reversed, text }) => {
     const [start, ...rest] = reversed ? [...curve].reverse() : curve
     const path = `M${xy(start)}` + rest.map((p, i) => `${i % 3 ? ' ' : ' C'}${xy(p)}`).join('')
-    result[edge.id] = { path, text, reversed, label, cardinality, sourceCardinality }
-  }
-  return result
+    const [label, cardinality, sourceCardinality] = ['', ' target', ' source'].map(end => spots.get(edge.id + end))
+    const corners = [label, cardinality, sourceCardinality].flatMap(spot => spot
+      ? [{ x: spot.rect.left, y: spot.rect.top }, { x: spot.rect.right, y: spot.rect.bottom }] : [])
+    const { left, right, top, bottom } = boundsOf([...line, ...corners])
+    return [edge.id, { path, text, reversed, label: label?.point ?? line[Math.floor(line.length / 2)], cardinality: cardinality?.point,
+      sourceCardinality: sourceCardinality?.point, area: { x: left, y: top, width: right - left, height: bottom - top } }]
+  }))
 }
 
 /** People read left to right and top to bottom, in that order. */
